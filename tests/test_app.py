@@ -1,0 +1,168 @@
+"""Spotlight, the shared service pipeline, and the desktop app's HTTP layer."""
+import json
+import shutil
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from copilot import service, spotlight, store
+from copilot.models import ComposeOutput
+from copilot.render import render_html
+from copilot.validate import build_context, check_text
+
+ROOT = Path(__file__).resolve().parent.parent
+REFERENCE = """Taylor Sample
+EXPERIENCE
+Acme Corp, Software Engineer Intern
+• Cut checkout latency 40% by caching product lookups in Redis across twelve services
+• Built an internal dashboard that the support team used daily to triage customer tickets
+• Designed a retry queue that eliminated duplicate payment events during peak traffic
+PROJECTS
+• Shipped a budgeting app with 2,000 monthly users using React Native and Firebase
+SKILLS
+Python, Go, Redis
+"""
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    """A throwaway copy of the sample data folder, so tests can write freely."""
+    d = tmp_path / "data"
+    shutil.copytree(ROOT / "data", d)
+    for name, value in {"DATA": d, "APPLICATIONS": d / "applications", "REFERENCES": d / "references",
+                        "PRACTICES": d / "practices.yaml", "ENV_FILE": d / ".env"}.items():
+        monkeypatch.setattr(store, name, value)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    return d
+
+
+# ---------------------------------------------------------------- spotlight
+
+def test_reference_measurements(data):
+    spotlight.add_reference("taylor.pdf", REFERENCE)
+    st = spotlight.style_stats(spotlight.load_references())
+    assert st["bullets"] == 4 and st["pct_with_number"] == 50
+    assert "built" in st["top_opening_verbs"]
+    assert st["common_section_order"] == ["experience", "projects", "skills"]
+
+
+def test_copied_bullet_is_dropped_but_own_words_pass(data):
+    spotlight.add_reference("taylor", REFERENCE)
+    history = store.load_history()
+    ctx = build_context(history, "", ref_shingles=spotlight.reference_shingles())
+    fact = next(f for f, e in history.fact_index().values() if e and e.id == "northwind")
+    copied = check_text("Built an internal dashboard that the support team used daily", [fact.id], ctx)
+    assert any("Copies a reference" in i.message for i in copied)
+    assert not any("Copies a reference" in i.message for i in check_text(fact.claim, [fact.id], ctx))
+
+
+def test_your_own_resume_as_a_reference_doesnt_block_your_facts(data):
+    history = store.load_history()
+    fact, _ = next(v for v in history.fact_index().values() if v[1] and v[1].id == "northwind")
+    spotlight.add_reference("my old resume", f"• {fact.claim}\n" * 3 + REFERENCE)
+    ctx = build_context(history, "", ref_shingles=spotlight.reference_shingles())
+    assert not any("Copies" in i.message for i in check_text(fact.claim, [fact.id], ctx))
+
+
+def test_practices_that_quote_a_reference_are_rejected(data):
+    out = spotlight.PracticesOut(practices=["Lead with the measured result, then the method.",
+                                            "Say you cut checkout latency 40% by caching"], notes="")
+    kept, rejected = spotlight.check_practices(out, {"t": REFERENCE})
+    assert kept == ["Lead with the measured result, then the method."] and len(rejected) == 1
+
+
+def test_practices_reach_the_writer_prompt(data):
+    spotlight.save_practices(["Open with the outcome."])
+    draft = service.new_application("Data Engineer Intern. Python, SQL, Airflow.", "Acme", "Intern")
+    assert "Open with the outcome." in draft.user
+    assert REFERENCE.splitlines()[3] not in draft.user  # reference text itself is never sent
+
+
+# ---------------------------------------------------------------- service
+
+def test_paste_flow_end_to_end(data):
+    job = (ROOT / "examples" / "sample_job.txt").read_text(encoding="utf-8")
+    draft = service.new_application(job, "Lakeview", "Data Intern")
+    assert '"requirements"' in service.paste_prompt(draft)
+    with pytest.raises(FileExistsError):
+        service.new_application(job, "Lakeview", "Data Intern")
+    reply = (ROOT / "examples" / "sample_reply.json").read_text(encoding="utf-8")
+    result = service.finish(draft.app_dir, service.parse_reply(f"Here you go:\n```json\n{reply}\n```"),
+                            {"mode": "paste"})
+    assert result["bullets_dropped"] == 4
+    assert (draft.app_dir / "resume.html").exists() and (draft.app_dir / "changes.md").exists()
+    assert service.list_applications()[0]["status"] == "ready"
+    service.set_status(draft.app_dir, "submitted")
+    assert service.read_meta(draft.app_dir)["status"] == "submitted"
+
+
+def test_app_path_refuses_escapes(data):
+    with pytest.raises(FileNotFoundError):
+        service.app_path("../history.yaml")
+
+
+def test_html_resume_escapes_content(data):
+    out = ComposeOutput.model_validate_json((ROOT / "examples" / "sample_reply.json").read_text(encoding="utf-8"))
+    resume = service.compose(store.load_history(), store.load_layout(), out,
+                             build_context(store.load_history(), ""), "t").resume
+    resume.sections[1].entries[0].bullets[0].text = "Built <script>x</script> **fast** things"
+    html = render_html(resume)
+    assert "<script>x" not in html and "&lt;script&gt;" in html and "<b>fast</b>" in html
+
+
+# ---------------------------------------------------------------- HTTP layer
+
+@pytest.fixture
+def server(data):
+    from copilot.app import Server
+    s = Server()
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield s
+    s.shutdown()
+
+
+def _call(s, path, body=None, token=True, host=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{s.server_port}{path}",
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 method="GET" if body is None else "POST")
+    if token:
+        req.add_header("X-Token", s.token)
+    if host:
+        req.add_header("Host", host)
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def test_api_requires_token_and_local_host(server):
+    assert _call(server, "/api/state", token=False)[0] == 403
+    assert _call(server, "/api/state", host="evil.example")[0] == 403
+    assert _call(server, "/")[0] == 403                       # page needs ?t=
+    status, body = _call(server, f"/?t={server.token}")
+    assert status == 200 and server.token.encode() in body
+    status, body = _call(server, "/api/state")
+    assert status == 200 and json.loads(body)["check"]["sample"] is True
+
+
+def test_api_builds_a_resume_and_serves_its_files(server):
+    job = (ROOT / "examples" / "sample_job.txt").read_text(encoding="utf-8")
+    status, body = _call(server, "/api/tailor", {"job": job, "company": "Lakeview", "mode": "paste"})
+    app = json.loads(body)
+    assert status == 200 and app["paste_prompt"]
+    reply = (ROOT / "examples" / "sample_reply.json").read_text(encoding="utf-8")
+    status, body = _call(server, "/api/reply", {"app": app["name"], "reply": reply})
+    assert status == 200 and json.loads(body)["meta"]["result"]["bullets_kept"] == 7
+    assert _call(server, f"/file/{app['name']}/resume.html?t={server.token}")[0] == 200
+    assert _call(server, f"/file/{app['name']}/meta.json?t={server.token}")[0] == 404
+    assert _call(server, f"/file/{app['name']}/resume.html?t=wrong")[0] == 403
+
+
+def test_api_refuses_invalid_history(server, data):
+    before = (data / "history.yaml").read_text(encoding="utf-8")
+    status, body = _call(server, "/api/raw", {"name": "history", "text": "entries: [{id: x}]"})
+    assert status == 400 and (data / "history.yaml").read_text(encoding="utf-8") == before
