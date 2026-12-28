@@ -97,6 +97,17 @@ def test_selection_ranks_relevant_entries_and_hides_unverified(env):
     assert all(f.status == "verified" for e, _ in select_history(history, layout, JOB) for f in e.facts)
 
 
+def test_archive_entries_are_never_used(env):
+    history, layout, ctx = env
+    archived = history.model_copy(deep=True)
+    archived.entries[0].kind = "archive"           # state-university
+    assert "state-university" not in [e.id for e, _ in select_history(archived, layout, JOB)]
+    comp = compose(archived, layout, ComposeOutput(requirements=[], sections=[], skills=[], notes=""),
+                   build_context(archived, JOB), "t")
+    assert next(s for s in comp.resume.sections if s.id == "education").entries == []
+    assert "state-university" not in [e.id for e in comp.left_out]
+
+
 def test_job_terms_skip_sentence_starts():
     terms = job_terms("Build pipelines with Spark and Kafka. Write code in C++ and Node.js on AWS.")
     assert {"Spark", "Kafka", "C++", "Node.js", "AWS"} <= terms
