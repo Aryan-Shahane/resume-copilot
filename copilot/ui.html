@@ -394,7 +394,7 @@ function renderSpotlight() {
     [st.pct_past_tense_start + "%", "start with a past-tense verb"]].map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join("")
     : `<p class="muted small">Add references to see measurements.</p>`;
   $("statsMore").textContent = st.bullets ? `Common openers: ${(st.top_opening_verbs || []).join(", ")}. ` +
-    `Section order: ${(st.common_section_order || []).join(" → ")}. ${st.bullets_per_resume} bullets per resume.` : "";
+    `${st.pct_education_first}% put Education before Experience. ${st.bullets_per_resume} bullets per resume.` : "";
   if (document.activeElement !== $("practices")) $("practices").value = (S.practices || []).join("\n");
 }
 function readFile(f) { return new Promise((res, rej) => { const r = new FileReader();

@@ -125,7 +125,11 @@ def style_stats(texts: dict[str, str]) -> dict:
         return {"references": len(texts), "bullets": 0}
     lengths = [len(b) for b in bullets]
     verbs = [_opening_verb(b) for b in bullets]
-    order = Counter(tuple(sections_of(t)) for t in texts.values()).most_common(1)[0][0]
+    orders = [sections_of(t) for t in texts.values()]
+    order = Counter(tuple(o) for o in orders).most_common(1)[0][0]
+    firsts = [next((s for s in o if s in ("education", "experience", "work experience",
+                                          "professional experience", "technical experience")), None)
+              for o in orders]
     return {
         "references": len(texts),
         "bullets": len(bullets),
@@ -136,6 +140,7 @@ def style_stats(texts: dict[str, str]) -> dict:
         "pct_past_tense_start": round(100 * sum(_past_tense(v) for v in verbs) / len(bullets)),
         "top_opening_verbs": [v for v, _ in Counter(v for v in verbs if _past_tense(v)).most_common(12)],
         "common_section_order": list(order),
+        "pct_education_first": round(100 * sum(f == "education" for f in firsts) / len(texts)),
     }
 
 
