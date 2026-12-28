@@ -27,7 +27,8 @@ import yaml
 
 from . import service, spotlight, store
 from .models import History, Layout, Resume
-from .render import find_edge, find_engine
+from .render import find_edge, find_engine, find_printer
+from . import reviewer
 from .writer import WriterError, codex_status, default_model, has_api_key, writer_mode
 
 UI = store.BUNDLE / "copilot" / "ui.html" if (store.BUNDLE / "copilot" / "ui.html").exists() \
@@ -60,7 +61,11 @@ def _state() -> dict:
         "writer": mode,
         "can_write": mode == "chatgpt" or (mode == "openai" and has_api_key()),
         "model": default_model(),
-        "pdf_engine": "LaTeX" if find_engine() else ("Edge" if find_edge() else None),
+        "pdf_engine": "LaTeX" if find_engine() else
+                      ({"chrome": "Google Chrome", "edge": "Microsoft Edge"}[find_printer()[1]] if find_printer() else None),
+        "has_gemini": reviewer.has_gemini_key(),
+        "reviewer": reviewer.reviewer_on(),
+        "reviewer_model": reviewer.reviewer_model(),
         "references": [{"name": n, "bullets": len(spotlight.bullets_of(t)), "chars": len(t)}
                        for n, t in refs.items()],
         "stats": spotlight.style_stats(refs),
@@ -227,6 +232,18 @@ def handle(method: str, path: str, body: dict) -> object:
             store.save_env_value("OPENAI_API_KEY", body["api_key"].strip())
         if body.get("model"):
             store.save_env_value("COPILOT_WRITER_MODEL", body["model"].strip())
+        if "gemini_key" in body:
+            key = body["gemini_key"].strip()
+            if key:
+                problem = reviewer.test_key(key)
+                if problem:
+                    raise ApiError(f"Gemini didn't accept that key: {problem}")
+                store.save_env_value("GEMINI_API_KEY", key)
+                store.save_env_value("COPILOT_REVIEWER", "gemini")   # a new key turns the review on
+            else:
+                store.save_env_value("GEMINI_API_KEY", "")
+        if "reviewer" in body:
+            store.save_env_value("COPILOT_REVIEWER", "gemini" if body["reviewer"] else "off")
         return _state()
 
     raise ApiError("Not found.", 404)

@@ -240,6 +240,18 @@
       <p class="small muted">Stored in <code>.env</code> in your data folder, on this computer only.</p>
     </div>
     <div class="card">
+      <h2>Gemini review</h2>
+      <p class="small muted" style="margin-top:-4px">Gemini reads the posting on its own, critiques the draft, and the writer revises once.
+        The evidence checks run again on the revision. Adds about a minute. Doesn't apply to copy and paste.</p>
+      <div class="grid g2">
+        <div><label>Gemini API key <span class="muted" id="gemState"></span></label>
+          <input type="password" id="gKey" placeholder="Paste a key from aistudio.google.com" autocomplete="off"></div>
+        <div><label>&nbsp;</label><label class="opt" style="padding:8px 12px"><input type="checkbox" id="gOn"> <span>Review every resume</span></label></div>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="gSave">Save key</button><button class="btn danger" id="gClear">Remove key</button></div>
+      <p class="small muted">The key is tested before it's saved, and stored in <code>.env</code> in your data folder on this computer only.</p>
+    </div>
+    <div class="card">
       <h2>About</h2>
       <p>Data folder: <code id="dataDir"></code> <button class="btn" id="setFolder" style="margin-left:6px">Open</button></p>
       <p>PDF engine: <span id="engine"></span></p>
@@ -292,7 +304,7 @@ function render(state) {
   $("nRefs").textContent = S.references.length || "";
   $("nFacts").textContent = c.facts ? c.facts + " facts" : "";
   const WRITERS = { chatgpt: "ChatGPT (your account)", openai: "OpenAI API · " + S.model, paste: "Copy and paste" };
-  $("foot").textContent = "Writer: " + (S.can_write ? WRITERS[S.writer] : "Copy and paste");
+  $("foot").textContent = "Writer: " + (S.can_write ? WRITERS[S.writer] + (S.reviewer ? " · Gemini review" : "") : "Copy and paste");
   $("sampleNote").classList.toggle("hidden", !c.sample);
   $("lApi").disabled = !S.can_write || !S.references.length;
   $("lApi").textContent = S.writer === "chatgpt" ? "Learn with ChatGPT" : "Learn with API";
@@ -309,8 +321,9 @@ async function refresh() { render(await api("state")); }
 function buildResume() {
   const job = $("tJob").value;
   if (!job.trim()) return toast("Paste a job posting first.", true);
-  if (S.can_write) return busy(S.writer === "chatgpt" ? "ChatGPT is writing your resume. This usually takes 1–3 minutes…"
-                                : "Writing your resume. This usually takes under a minute…", async () => {
+  if (S.can_write) return busy((S.writer === "chatgpt" ? "ChatGPT is writing your resume" : "Writing your resume") +
+                                (S.reviewer ? ", then Gemini reviews it and the writer revises. This takes 2–4 minutes…"
+                                 : S.writer === "chatgpt" ? ". This usually takes 1–3 minutes…" : ". This usually takes under a minute…"), async () => {
     const a = await api("tailor", { job, mode: "api" }); $("tJob").value = ""; await refresh(); openApp(a.name, a); toast("Resume built.");
   });
   busy("Preparing the prompt…", async () => {
@@ -484,12 +497,22 @@ document.querySelectorAll('input[name=writer]').forEach(r => r.onchange = () => 
   if (r.value === "chatgpt") checkCodex();
 }));
 function renderSettings() {
+  $("gemState").textContent = S.has_gemini ? "(saved)" : "(none)";
+  $("gOn").checked = S.reviewer; $("gOn").disabled = !S.has_gemini;
   document.querySelectorAll('input[name=writer]').forEach(r => r.checked = r.value === S.writer);
   $("keyState").textContent = S.has_key ? "(set)" : "(not set)";
   if (document.activeElement !== $("sModel")) $("sModel").value = S.model;
   $("dataDir").textContent = S.data;
   $("engine").textContent = S.pdf_engine ? S.pdf_engine : "none found: resumes are saved as .tex and .html only";
 }
+$("gSave").onclick = () => {
+  if (!$("gKey").value.trim()) return toast("Paste a key first.");
+  busy("Testing the key with Gemini…", async () => {
+    render(await api("settings", { gemini_key: $("gKey").value })); $("gKey").value = ""; toast("Gemini key saved. Review is on.");
+  });
+};
+$("gClear").onclick = () => busy("Removing…", async () => { render(await api("settings", { gemini_key: "", reviewer: false })); toast("Gemini key removed."); });
+$("gOn").onchange = () => busy("Saving…", async () => { render(await api("settings", { reviewer: $("gOn").checked })); toast($("gOn").checked ? "Review on." : "Review off."); });
 $("sSave").onclick = () => busy("Saving…", async () => {
   const body = { model: $("sModel").value }; if ($("sKey").value.trim()) body.api_key = $("sKey").value;
   render(await api("settings", body)); $("sKey").value = ""; toast("Saved.");

@@ -13,6 +13,7 @@ from .models import ComposeOutput
 from .prompt import SYSTEM, build_user_prompt
 from .render import CompileResult, build_outputs
 from .report import build_report
+from .reviewer import report_section as reviewer_section
 from .retrieve import select_history, verified_skills
 from .validate import build_context
 
@@ -172,9 +173,19 @@ def parse_reply(text: str) -> ComposeOutput:
     return ComposeOutput.model_validate_json(text[start:end + 1])
 
 
-def run_writer(draft: Draft, model: str | None = None) -> tuple[ComposeOutput, dict]:
+def run_writer(draft: Draft, model: str | None = None, review: bool | None = None) -> tuple[ComposeOutput, dict]:
+    """Write, then (if the Gemini reviewer is on) review and revise once. The review is saved
+    next to the application and folded into changes.md by finish()."""
+    from . import reviewer
     from .writer import call
-    return call(draft.system, draft.user, model)
+    output, writer = call(draft.system, draft.user, model)
+    if review if review is not None else reviewer.reviewer_on():
+        (draft.app_dir / "first_draft.json").write_text(output.model_dump_json(indent=2), encoding="utf-8")
+        output, record = reviewer.review_and_revise(
+            draft.system, draft.user, output, lambda s, u: call(s, u, model)[0])
+        (draft.app_dir / "review.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+        writer["review"] = {k: v for k, v in record.items() if k != "review"}
+    return output, writer
 
 
 def finish(app_dir: Path, output: ComposeOutput, writer: dict) -> dict:
@@ -191,8 +202,13 @@ def finish(app_dir: Path, output: ComposeOutput, writer: dict) -> dict:
     comp = compose(history, layout, output, ctx, resume_id=app_dir.name)
     store.save_resume(comp.resume, app_dir / "resume.yaml")
     compiled = build_outputs(comp.resume, app_dir, layout.max_pages)
-    (app_dir / "changes.md").write_text(
-        build_report(meta["label"], output, comp, ctx.facts, compiled), encoding="utf-8")
+    review_file = app_dir / "review.json"
+    review = json.loads(review_file.read_text(encoding="utf-8")) if review_file.exists() else None
+    report = build_report(meta["label"], output, comp, ctx.facts, compiled)
+    if review:
+        head, sep, tail = report.partition("## Requirements")
+        report = head + "\n".join(reviewer_section(review)) + "\n" + sep + tail
+    (app_dir / "changes.md").write_text(report, encoding="utf-8")
 
     bullets = [b for e in comp.entries for b in e.bullets]
     meta["writer"] = writer
