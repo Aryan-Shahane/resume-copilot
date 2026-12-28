@@ -1,0 +1,63 @@
+{# HTML twin of resume.tex.j2, printed to PDF with Edge when no LaTeX engine is installed.
+   Everything is autoescaped; the `bold` filter turns **bold** into <b>. Restyle freely. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ header.name }}</title>
+<style>
+  @page { size: Letter; margin: 0.5in; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Cambria, Georgia, "Times New Roman", serif; font-size: 10.5pt;
+         line-height: 1.25; color: #000; }
+  h1 { font-size: 21pt; text-align: center; margin: 0 0 3px; font-weight: 700; }
+  .contacts { text-align: center; font-size: 9.5pt; margin-bottom: 4px; }
+  .contacts a { color: inherit; text-decoration: none; }
+  .contacts .sep { margin: 0 5px; }
+  h2 { font-size: 12pt; font-variant: small-caps; letter-spacing: .3px; margin: 9px 0 3px;
+       border-bottom: 0.6px solid #000; padding-bottom: 1px; }
+  .entry { margin-bottom: 4px; break-inside: avoid; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .row .l { flex: 1; } .row .r { white-space: nowrap; }
+  .head .l { font-weight: 700; } .tech { font-weight: 400; font-style: italic; font-size: 9.5pt; }
+  .sub { font-style: italic; }
+  ul { margin: 1px 0 0; padding-left: 1.3em; }
+  li { margin: 0 0 1px; }
+  .skills p { margin: 0 0 1px; }
+</style>
+</head>
+<body>
+<h1>{{ header.name }}</h1>
+<div class="contacts">
+{%- for c in header.contacts -%}
+  {%- if c.url %}<a href="{{ c.url }}">{{ c.text }}</a>{% else %}{{ c.text }}{% endif -%}
+  {%- if not loop.last %}<span class="sep">|</span>{% endif -%}
+{%- endfor -%}
+</div>
+{% for section in sections %}
+<h2>{{ section.title }}</h2>
+{% if section.kind == "skills" %}
+<div class="skills">
+{% for g in section.groups %}<p><b>{{ g.label }}:</b> {{ g["items"] | join(", ") }}</p>
+{% endfor %}
+</div>
+{% else %}
+{% for e in section.entries %}
+<div class="entry">
+  {% if e.tech %}
+  <div class="row head"><span class="l">{{ e.heading }} <span class="tech">| {{ e.tech }}</span></span><span class="r">{{ (e.dates or "") | dash }}</span></div>
+  {% else %}
+  <div class="row head"><span class="l">{{ e.heading }}</span><span class="r">{{ e.location or "" }}</span></div>
+  {% endif %}
+  {% if e.subheading %}
+  <div class="row sub"><span class="l">{{ e.subheading }}</span><span class="r">{{ (e.dates or "") | dash }}</span></div>
+  {% endif %}
+  {% if e.bullets %}
+  <ul>{% for b in e.bullets %}<li>{{ b.text | bold }}</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{% endfor %}
+{% endif %}
+{% endfor %}
+</body>
+</html>
