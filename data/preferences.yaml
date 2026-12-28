@@ -1,0 +1,10 @@
+# Writing rules sent to the writer on every run. Edit freely.
+max_pages: 1
+max_bullet_chars: 200
+rules:
+  - Start each bullet with a strong past-tense verb; no first person.
+  - Lead with the outcome or scale when a verified metric exists.
+  - Plain, specific language. Avoid buzzwords like "leveraged", "spearheaded", "synergy".
+  - Mirror the job's terminology only where my verified experience genuinely matches it.
+  - Prefer reordering and selecting existing approved bullets over writing new ones.
+  - Keep the same sections and section order as the baseline.

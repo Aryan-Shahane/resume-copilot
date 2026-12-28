@@ -1,0 +1,107 @@
+# Your factual source of truth. Broader than any one resume.
+# SAMPLE DATA for a fictional person -- replace with your own.
+#
+# Rules:
+#   - One fact = one claim you can defend in an interview.
+#   - Put exact numbers in `metrics`; tailored bullets may only use numbers found here.
+#   - Only `status: verified` facts are sent to the model or accepted as evidence.
+
+facts:
+  - id: exp-northwind-ingest
+    category: experience
+    org: Northwind Analytics
+    role: Software Engineering Intern
+    dates: Jun 2025 - Aug 2025
+    claim: Built a Kafka consumer service in Python that ingests clickstream events into PostgreSQL, replacing a nightly batch job.
+    tech: [Python, Kafka, PostgreSQL, Docker]
+    metrics: ["2M events/day", "data freshness from 24 hours to under 5 minutes"]
+    evidence: Design doc + Grafana dashboard screenshot (drive/northwind/)
+    status: verified
+    tags: [data-engineering, backend, streaming]
+
+  - id: exp-northwind-quality
+    category: experience
+    org: Northwind Analytics
+    role: Software Engineering Intern
+    dates: Jun 2025 - Aug 2025
+    claim: Added schema validation and dead-letter handling to the ingestion pipeline and wrote data-quality alerts.
+    tech: [Python, Kafka, Great Expectations]
+    metrics: ["malformed-event incidents down 80%"]
+    evidence: Incident tracker export, manager's review notes
+    status: verified
+    tags: [data-engineering, data-quality, reliability]
+
+  - id: exp-northwind-api
+    category: experience
+    org: Northwind Analytics
+    role: Software Engineering Intern
+    dates: Jun 2025 - Aug 2025
+    claim: Built REST endpoints in FastAPI exposing aggregated metrics to the internal dashboard, with pytest coverage.
+    tech: [FastAPI, Python, pytest, SQL]
+    metrics: ["12 endpoints", "92% test coverage"]
+    evidence: Merged PRs list
+    status: verified
+    tags: [backend, api, testing]
+
+  - id: exp-lab-inference
+    category: experience
+    org: University Vision Lab
+    role: Undergraduate Researcher
+    dates: Sep 2024 - Present
+    claim: Optimized PyTorch inference for a medical image segmentation model by exporting to ONNX and using TensorRT with FP16.
+    tech: [PyTorch, ONNX, TensorRT, CUDA]
+    metrics: ["3.1x lower inference latency"]
+    evidence: Lab benchmark notebook, advisor email
+    status: verified
+    tags: [ml-engineering, inference, research]
+
+  - id: exp-lab-eval
+    category: experience
+    org: University Vision Lab
+    role: Undergraduate Researcher
+    dates: Sep 2024 - Present
+    claim: Built an experiment-tracking and evaluation harness for segmentation models used by the lab.
+    tech: [Python, PyTorch, Weights & Biases]
+    metrics: ["used by 5 lab members"]
+    evidence: Lab repo README
+    status: verified
+    tags: [ml-engineering, experimentation, research]
+
+  - id: proj-agent-review
+    category: project
+    org: ReviewBot
+    dates: Jan 2026 - Mar 2026
+    claim: Built an LLM code-review agent that calls static-analysis tools over MCP and requires human approval before posting comments.
+    tech: [Python, LLM APIs, MCP, GitHub Actions]
+    metrics: ["evaluated on 150 historical pull requests"]
+    evidence: GitHub repo + eval report
+    status: verified
+    tags: [agentic-ai, llm, evaluation, guardrails]
+
+  - id: proj-spark-etl
+    category: project
+    org: CityBikes ETL
+    dates: Oct 2025 - Dec 2025
+    claim: Built a Spark ETL pipeline on public bike-share data orchestrated with Airflow, with data-quality checks.
+    tech: [PySpark, Airflow, SQL, Parquet]
+    metrics: ["40M rows processed"]
+    evidence: GitHub repo
+    status: verified
+    tags: [data-engineering, spark, orchestration]
+
+  - id: edu-state
+    category: education
+    org: State University
+    role: B.S. Computer Science, Minor in Mathematics
+    dates: Expected May 2027
+    claim: GPA 3.8; coursework in Distributed Systems, Databases, Machine Learning, Operating Systems.
+    metrics: ["GPA 3.8"]
+    status: verified
+    tags: [education]
+
+  - id: skill-kubernetes
+    category: skill
+    claim: Deployed a personal project to Kubernetes (minikube) once, following a tutorial.
+    tech: [Kubernetes]
+    status: unverified       # example: not strong enough to claim yet
+    tags: [devops]
