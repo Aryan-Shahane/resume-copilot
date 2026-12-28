@@ -92,10 +92,21 @@ class CompileResult:
     log_tail: str = ""
 
 
+def find_tectonic() -> str | None:
+    """Tectonic on PATH, or the copy Resume Copilot keeps in its own folder (the packaged app
+    doesn't inherit a shell's PATH)."""
+    found = shutil.which("tectonic")
+    if found:
+        return found
+    local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "ResumeCopilot" / "tectonic" / "tectonic.exe"
+    return str(local) if local.exists() else None
+
+
 def find_engine() -> list[str] | None:
     """Prefer Tectonic (self-contained, no shell escape); fall back to pdflatex."""
-    if shutil.which("tectonic"):
-        return ["tectonic", "--keep-logs", "--outdir", "{outdir}", "{tex}"]
+    tectonic = find_tectonic()
+    if tectonic:
+        return [tectonic, "--keep-logs", "--outdir", "{outdir}", "{tex}"]
     if shutil.which("pdflatex"):
         return ["pdflatex", "-no-shell-escape", "-interaction=nonstopmode",
                 "-halt-on-error", "-output-directory", "{outdir}", "{tex}"]
