@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -22,6 +23,9 @@ from .models import ComposeOutput
 
 API = "https://generativelanguage.googleapis.com/v1beta"
 TIMEOUT = 180
+FALLBACK_MODEL = "gemini-flash-lite-latest"
+RETRY_WAITS = (4, 12)        # seconds between tries when Gemini is busy
+BUSY = {429, 500, 503}
 
 
 class ReviewIssue(BaseModel):
@@ -101,17 +105,12 @@ def call_gemini(system: str, user: str, schema: type[BaseModel] = ReviewOut,
     key = os.environ.get("GEMINI_API_KEY", "")
     if not key:
         raise ReviewError("No Gemini API key is set.")
-    url = f"{API}/models/{model or reviewer_model()}:generateContent"
+    primary = model or reviewer_model()
     body = {"systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": {"responseMimeType": "application/json",
                                  "responseJsonSchema": schema.model_json_schema()}}
-    try:
-        data = _post(url, body, key)
-    except urllib.error.HTTPError as e:
-        raise ReviewError(f"Gemini refused the request ({e.code}): {_error_text(e)}") from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise ReviewError(f"Couldn't reach Gemini: {e}") from e
+    data = _post_with_retry(primary, body, key)
     try:
         text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         return schema.model_validate_json(text[text.find("{"): text.rfind("}") + 1])
@@ -119,6 +118,25 @@ def call_gemini(system: str, user: str, schema: type[BaseModel] = ReviewOut,
         reason = (data.get("promptFeedback") or {}).get("blockReason") or \
                  (data.get("candidates") or [{}])[0].get("finishReason", "")
         raise ReviewError(f"Gemini's reply wasn't usable{f' ({reason})' if reason else ''}: {e}") from e
+
+
+def _post_with_retry(primary: str, body: dict, key: str) -> dict:
+    """Busy (429/5xx): wait and retry, then try the lighter model once before giving up."""
+    models = [primary] + ([FALLBACK_MODEL] if primary != FALLBACK_MODEL else [])
+    last = ""
+    for m in models:
+        for attempt in range(len(RETRY_WAITS) + 1 if m == primary else 1):
+            try:
+                return _post(f"{API}/models/{m}:generateContent", body, key)
+            except urllib.error.HTTPError as e:
+                last = f"({e.code}) {_error_text(e)}"
+                if e.code not in BUSY:
+                    raise ReviewError(f"Gemini refused the request {last}") from e
+                if m == primary and attempt < len(RETRY_WAITS):
+                    time.sleep(RETRY_WAITS[attempt])
+            except (urllib.error.URLError, TimeoutError, OSError) as e:
+                raise ReviewError(f"Couldn't reach Gemini: {e}") from e
+    raise ReviewError(f"Gemini is busy right now, so the first draft was used {last}")
 
 
 def test_key(key: str) -> str | None:
