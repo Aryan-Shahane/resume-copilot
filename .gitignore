@@ -9,5 +9,6 @@ out/
 *.log
 *.out
 *.synctex.gz
-# Real applications contain personal data; remove this line if the repo stays private and you want history
+# Personal data: your real history and generated applications never go to GitHub
+data.local/
 applications/
