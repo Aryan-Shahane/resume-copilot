@@ -44,7 +44,7 @@ All text is escaped before it goes into the LaTeX template, so content can't inj
 - **Applications:** a letter-size preview, the review report, an editor for the wording (then rebuild), the posting, and status tracking.
 - **Spotlight:** reference resumes and the practices learned from them.
 - **History:** edit `history.yaml` and `preferences.yaml`. Saving validates the file and keeps a `.bak.yaml`.
-- **Settings:** API key and model, stored in the data folder's `.env`.
+- **Settings:** who writes. **ChatGPT (your account)** runs OpenAI's Codex CLI (`npm install -g @openai/codex`, then `codex login`), so the resume comes from your ChatGPT plan with no API key. It uses `codex exec` with a strict `--output-schema`, in a read-only sandbox in an empty folder, with `--ephemeral`. **OpenAI API key** is billed per token. **Copy and paste** works with any chat model. Every bullet goes through the same checks whichever one writes.
 
 The app is a local web UI shown in a Microsoft Edge app window. Its server listens on `127.0.0.1` only, and every request must carry a random token created at launch. It exits when you close the window. PDFs come from LaTeX when it's installed; otherwise Edge prints the HTML version of the template, so nothing extra needs installing.
 
