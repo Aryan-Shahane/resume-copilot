@@ -1,13 +1,20 @@
-"""Render a Resume into LaTeX, compile it to PDF, and check the result."""
+"""Render a Resume into LaTeX and HTML, build a PDF, and check the result.
+
+PDF: a LaTeX engine (Tectonic or pdflatex) if installed; otherwise Microsoft Edge prints the
+HTML version, so a PDF can be built on any Windows machine with nothing extra installed.
+"""
 from __future__ import annotations
 
 import re
+import os
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import jinja2
+import markupsafe
 
 from .models import Resume
 from .store import TEMPLATES
@@ -55,6 +62,24 @@ def render_tex(resume: Resume, template: str = "resume.tex.j2") -> str:
     return _env().get_template(template).render(**resume.model_dump())
 
 
+def _bold_html(text: object) -> markupsafe.Markup:
+    escaped = str(markupsafe.escape(_dash(text)))
+    return markupsafe.Markup(_BOLD.sub(r"<b>\1</b>", escaped))
+
+
+def _dash(text: object) -> str:
+    """LaTeX writes an en dash as `--`; HTML needs the real character."""
+    return str(text).replace("--", "\u2013")
+
+
+def render_html(resume: Resume, template: str = "resume.html.j2") -> str:
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(TEMPLATES), autoescape=True,
+                             trim_blocks=True, lstrip_blocks=True, undefined=jinja2.StrictUndefined)
+    env.filters["bold"] = _bold_html
+    env.filters["dash"] = _dash
+    return env.get_template(template).render(**resume.model_dump())
+
+
 # ---------------------------------------------------------------- compile
 
 @dataclass
@@ -75,6 +100,58 @@ def find_engine() -> list[str] | None:
         return ["pdflatex", "-no-shell-escape", "-interaction=nonstopmode",
                 "-halt-on-error", "-output-directory", "{outdir}", "{tex}"]
     return None
+
+
+def find_edge() -> str | None:
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"),
+                 os.environ.get("LOCALAPPDATA")):
+        if base:
+            p = Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+            if p.exists():
+                return str(p)
+    return shutil.which("msedge") or shutil.which("microsoft-edge")
+
+
+def print_html_to_pdf(html_path: Path, pdf_path: Path, max_pages: int | None = 1,
+                      expect_text: list[str] | None = None) -> CompileResult:
+    """Print the HTML resume to PDF with headless Edge (no LaTeX needed)."""
+    result = CompileResult(tex_path=html_path.with_suffix(".tex"))
+    edge = find_edge()
+    if edge is None:
+        result.problems.append("No PDF engine found (install Tectonic or Microsoft Edge). Wrote .tex/.html only.")
+        return result
+    result.engine = "edge"
+    pdf_path.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as profile:  # own profile: works while Edge is open
+        args = [edge, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
+                f"--user-data-dir={profile}", "--no-pdf-header-footer",
+                f"--print-to-pdf={pdf_path}", html_path.resolve().as_uri()]
+        try:
+            subprocess.run(args, capture_output=True, timeout=90)
+        except subprocess.TimeoutExpired:
+            result.problems.append("Edge timed out printing the PDF.")
+            return result
+    if not pdf_path.exists():
+        result.problems.append("Edge did not produce a PDF.")
+        return result
+    result.pdf_path = pdf_path
+    _check_pdf(result, max_pages, expect_text or [])
+    return result
+
+
+def build_outputs(resume: Resume, out_dir: Path, max_pages: int | None = 1) -> CompileResult:
+    """Write resume.tex and resume.html, then build resume.pdf with whatever engine exists."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tex_path = out_dir / "resume.tex"
+    html_path = out_dir / "resume.html"
+    tex_path.write_text(render_tex(resume), encoding="utf-8")
+    html_path.write_text(render_html(resume), encoding="utf-8")
+    expect = [b.text.replace("**", "") for _, _, b in resume.iter_bullets()]
+    if find_engine() is not None:
+        return compile_pdf(tex_path, max_pages=max_pages, expect_text=expect)
+    result = print_html_to_pdf(html_path, out_dir / "resume.pdf", max_pages, expect)
+    result.tex_path = tex_path
+    return result
 
 
 def compile_pdf(tex_path: Path, max_pages: int | None = 1,

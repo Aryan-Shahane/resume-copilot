@@ -1,178 +1,141 @@
-"""Command line: `python -m copilot <command>`.
+"""Command line: `python -m copilot <command>`. With no command, opens the desktop app.
 
+  app                           open the desktop app
   check                         lint history.yaml and preferences.yaml
   tailor <job.txt> [...]        build a resume for a job from your history
-  render <resume.yaml>          re-render a (hand-edited) resume to .tex/.pdf
+  render <application>          rebuild .tex/.html/.pdf after editing resume.yaml
   status <application> <stage>  record application progress
+  spotlight add|list|stats|learn  reference resumes and the practices learned from them
 """
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
-from datetime import date, datetime
 from pathlib import Path
 
-from . import store
-from .compose import compose
-from .models import ComposeOutput, Resume
-from .prompt import SYSTEM, build_user_prompt
-from .render import compile_pdf, render_tex
-from .report import build_report
-from .retrieve import select_history, verified_skills
-from .validate import build_context
+from . import service, spotlight, store
+from .writer import WriterError
 
 
-def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "job"
-
-
-def _render_and_compile(resume: Resume, out_dir: Path, max_pages: int | None):
-    out_dir.mkdir(parents=True, exist_ok=True)
-    tex_path = out_dir / "resume.tex"
-    tex_path.write_text(render_tex(resume), encoding="utf-8")
-    expect = [b.text.replace("**", "") for _, _, b in resume.iter_bullets()]
-    return compile_pdf(tex_path, max_pages=max_pages, expect_text=expect)
-
-
-def _print_compile(result) -> None:
-    print(f"  tex: {result.tex_path}")
-    if result.pdf_path:
-        print(f"  pdf: {result.pdf_path} ({result.pages} page(s), via {result.engine})")
-    for p in result.problems:
+def _print_result(app_dir: Path, r: dict) -> None:
+    print(f"Application folder: {app_dir}")
+    print(f"  chose: {', '.join(r['entries'])}")
+    print(f"  bullets: {r['bullets_kept']} kept ({r['flagged']} flagged), {r['bullets_dropped']} dropped")
+    print(f"  gaps: {len(r['gaps'])} unmet requirement(s)")
+    print(f"  pdf: {r['pdf'] or 'not built'}" + (f" ({r['pages']} page(s), via {r['engine']})" if r["pdf"] else ""))
+    for p in r["problems"]:
         print(f"  ! {p}")
+    print(f"  review: {app_dir / 'changes.md'}")
 
-
-# ---------------------------------------------------------------- commands
 
 def cmd_check(_: argparse.Namespace) -> int:
-    print(f"data folder: {store.DATA}")
-    history = store.load_history()
-    layout = store.load_layout()
-    problems: list[str] = []
-    ids = history.all_ids()
-    dupes = sorted({i for i in ids if ids.count(i) > 1})
-    if dupes:
-        problems.append(f"duplicate ids: {dupes}")
-    # Entries whose kind no layout section accepts (e.g. kind: archive) stay in your
-    # history but are never placed on a resume. Listed so a typo in `kind` is noticed.
-    kinds = {k for s in layout.sections for k in s.kinds}
-    archived = [f"{e.id} ({e.kind})" for e in history.entries if e.kind not in kinds]
-    if archived:
-        print(f"never placed on a resume (kind not in layout): {', '.join(archived)}")
-    facts = [f for f, _ in history.fact_index().values()]
-    unverified = [f.id for f in facts if f.status != "verified"]
-    print(f"entries: {len(history.entries)}, facts: {len(facts)} "
-          f"({len(unverified)} unverified{': ' + ', '.join(unverified) if unverified else ''})")
-    for p in problems:
+    c = service.check()
+    print(f"data folder: {c['data']}")
+    if c["archived"]:
+        print(f"never placed on a resume (kind not in layout): {', '.join(c['archived'])}")
+    u = c["unverified"]
+    print(f"entries: {c['entries']}, facts: {c['facts']} "
+          f"({len(u)} unverified{': ' + ', '.join(u) if u else ''})")
+    print(f"spotlight: {len(spotlight.reference_paths())} reference(s), "
+          f"{len(spotlight.load_practices())} practice(s)")
+    for p in c["problems"]:
         print(f"  ! {p}")
-    print("OK" if not problems else f"{len(problems)} problem(s)")
-    return 1 if problems else 0
-
-
-def cmd_render(args: argparse.Namespace) -> int:
-    path = Path(args.resume)
-    resume = store.load_resume(path)
-    max_pages = store.load_layout().max_pages
-    _print_compile(_render_and_compile(resume, Path(args.out) if args.out else path.parent, max_pages))
-    return 0
+    print("OK" if not c["problems"] else f"{len(c['problems'])} problem(s)")
+    return 1 if c["problems"] else 0
 
 
 def cmd_tailor(args: argparse.Namespace) -> int:
     job_text = Path(args.job).read_text(encoding="utf-8")
-    history = store.load_history()
-    prefs = store.load_preferences()
-    layout = store.load_layout(prefs)
-
-    label = " ".join(x for x in (args.company, args.title) if x) or Path(args.job).stem
-    app_dir = store.APPLICATIONS / f"{date.today():%Y-%m-%d}-{_slug(label)}"
-    if app_dir.exists() and not args.force:
-        print(f"{app_dir} already exists; pass --force to overwrite it.", file=sys.stderr)
+    try:
+        draft = service.new_application(job_text, args.company, args.title, args.url,
+                                        label=Path(args.job).stem, force=args.force)
+    except FileExistsError as e:
+        print(f"{e} Pass --force to overwrite it.", file=sys.stderr)
         return 1
-    app_dir.mkdir(parents=True, exist_ok=True)
-    (app_dir / "job.txt").write_text(job_text, encoding="utf-8")
-
-    selected = select_history(history, layout, job_text)
-    skills = verified_skills(history)
-    user_prompt = build_user_prompt([e for e, _ in selected], skills, layout, prefs, job_text)
-    (app_dir / "prompt.md").write_text(f"# System\n\n{SYSTEM}\n\n# User\n\n{user_prompt}", encoding="utf-8")
-
-    history_path = store.DATA / "history.yaml"
-    meta = {
-        "label": label, "company": args.company, "title": args.title, "url": args.url,
-        "created": datetime.now().isoformat(timespec="seconds"),
-        "history_sha": store.file_sha(history_path),
-        "entries_sent": [{"id": e.id, "score": s} for e, s in selected],
-        "status": "draft",
-    }
-
     if args.dry_run:
-        (app_dir / "writer_schema.json").write_text(
-            json.dumps(ComposeOutput.model_json_schema(), indent=2), encoding="utf-8")
+        meta = service.read_meta(draft.app_dir)
         meta["writer"] = {"mode": "dry-run"}
-        (app_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-        print(f"Dry run: wrote {app_dir / 'prompt.md'} and writer_schema.json.")
+        service.write_meta(draft.app_dir, meta)
+        print(f"Dry run: wrote {draft.app_dir / 'prompt.md'} and writer_schema.json.")
         print("Paste the prompt into any chat model, ask for JSON matching the schema, save it, then run")
         print("the same command with --reply <file.json> --force instead of --dry-run.")
         return 0
-
     if args.reply:
-        output = ComposeOutput.model_validate_json(Path(args.reply).read_text(encoding="utf-8"))
-        meta["writer"] = {"mode": "file", "source": str(args.reply)}
+        output = service.parse_reply(Path(args.reply).read_text(encoding="utf-8"))
+        writer = {"mode": "file", "source": str(args.reply)}
     else:
-        from .writer import call_openai, default_model
-        model = args.model or default_model()
-        print(f"Calling writer ({model})...")
-        output, usage = call_openai(SYSTEM, user_prompt, model)
-        meta["writer"] = {"mode": "openai", "model": model, "usage": usage}
-    (app_dir / "writer_output.json").write_text(output.model_dump_json(indent=2), encoding="utf-8")
+        print("Calling writer...")
+        output, writer = service.run_writer(draft, args.model)
+    _print_result(draft.app_dir, service.finish(draft.app_dir, output, writer))
+    return 0
 
-    gaps = [q.text for q in output.requirements if not q.supported_by]
-    ctx = build_context(history, job_text, layout.max_bullet_chars, gaps)
-    comp = compose(history, layout, output, ctx, resume_id=app_dir.name)
-    store.save_resume(comp.resume, app_dir / "resume.yaml")
 
-    compiled = _render_and_compile(comp.resume, app_dir, layout.max_pages)
-    (app_dir / "changes.md").write_text(
-        build_report(label, output, comp, ctx.facts, compiled), encoding="utf-8")
-
-    bullets = [b for e in comp.entries for b in e.bullets]
-    meta["result"] = {
-        "entries": [e.entry_id for e in comp.entries if e.status == "kept"],
-        "bullets_kept": sum(b.status == "kept" for b in bullets),
-        "bullets_dropped": sum(b.status == "dropped" for b in bullets),
-        "flagged": sum(b.status == "kept" and bool(b.issues) for b in bullets),
-        "left_out": [e.id for e in comp.left_out],
-    }
-    (app_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-
-    r = meta["result"]
-    print(f"Application folder: {app_dir}")
-    print(f"  chose: {', '.join(r['entries'])}")
-    print(f"  bullets: {r['bullets_kept']} kept ({r['flagged']} flagged), {r['bullets_dropped']} dropped")
-    print(f"  gaps: {len(gaps)} unmet requirement(s)")
-    _print_compile(compiled)
-    print(f"  review: {app_dir / 'changes.md'}")
+def cmd_render(args: argparse.Namespace) -> int:
+    app_dir = Path(args.application)
+    if app_dir.suffix in (".yaml", ".yml"):
+        app_dir = app_dir.parent
+    r = service.rerender(app_dir)
+    print(f"  tex: {r.tex_path}")
+    if r.pdf_path:
+        print(f"  pdf: {r.pdf_path} ({r.pages} page(s), via {r.engine})")
+    for p in r.problems:
+        print(f"  ! {p}")
     return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    meta_path = Path(args.application) / "meta.json"
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    meta["status"] = args.stage
-    meta.setdefault("history", []).append(
-        {"stage": args.stage, "date": date.today().isoformat(), "note": args.note})
-    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    meta = service.set_status(Path(args.application), args.stage, args.note)
     print(f"{meta.get('label')}: {args.stage}")
     return 0
 
 
+def cmd_spotlight(args: argparse.Namespace) -> int:
+    if args.action == "add":
+        for f in args.files:
+            p = spotlight.add_reference_file(Path(f))
+            print(f"added {p.name} ({len(spotlight.bullets_of(p.read_text(encoding='utf-8')))} bullets found)")
+        return 0
+    if args.action == "list":
+        for p in spotlight.reference_paths():
+            print(f"{p.stem}: {len(spotlight.bullets_of(p.read_text(encoding='utf-8')))} bullets")
+        print("practices:" if spotlight.load_practices() else "no practices yet")
+        for pr in spotlight.load_practices():
+            print(f"  - {pr}")
+        return 0
+    if args.action == "stats":
+        print(json.dumps(spotlight.style_stats(spotlight.load_references()), indent=2))
+        return 0
+    # learn
+    if args.dry_run:
+        out = store.DATA / "spotlight_prompt.md"
+        out.write_text(service.learn_paste_prompt(), encoding="utf-8")
+        print(f"Wrote {out}. Paste it into a chat model, save the JSON reply, then: spotlight learn --reply <file>")
+        return 0
+    if args.reply:
+        r = service.save_learned(service.parse_practices_reply(Path(args.reply).read_text(encoding="utf-8")))
+    else:
+        r = service.learn_practices(args.model)
+    print(f"saved {len(r['practices'])} practice(s) to {store.PRACTICES}")
+    for p in r["rejected"]:
+        print(f"  rejected: {p}")
+    return 0
+
+
+def cmd_app(_: argparse.Namespace) -> int:
+    from .app import run
+    return run()
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     store.load_env()
+    if not argv:
+        return cmd_app(argparse.Namespace())
     p = argparse.ArgumentParser(prog="copilot", description="Personal resume copilot")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    sub.add_parser("app", help="open the desktop app").set_defaults(fn=cmd_app)
     sub.add_parser("check", help="lint history and layout").set_defaults(fn=cmd_check)
 
     t = sub.add_parser("tailor", help="build a resume for a job posting from your history")
@@ -187,9 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--force", action="store_true", help="overwrite an existing application folder")
     t.set_defaults(fn=cmd_tailor)
 
-    r = sub.add_parser("render", help="re-render a resume.yaml to .tex/.pdf")
-    r.add_argument("resume", help="path to a resume.yaml")
-    r.add_argument("--out", help="output directory (default: next to the YAML)")
+    r = sub.add_parser("render", help="rebuild .tex/.html/.pdf after editing resume.yaml")
+    r.add_argument("application", help="application folder (or its resume.yaml)")
     r.set_defaults(fn=cmd_render)
 
     s = sub.add_parser("status", help="record application progress")
@@ -198,5 +160,18 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--note")
     s.set_defaults(fn=cmd_status)
 
+    sp = sub.add_parser("spotlight", help="reference resumes and learned practices")
+    sp.add_argument("action", choices=["add", "list", "stats", "learn"])
+    sp.add_argument("files", nargs="*", help="for add: PDF/DOCX/TXT/MD/TEX resumes")
+    sp.add_argument("--model")
+    lm = sp.add_mutually_exclusive_group()
+    lm.add_argument("--dry-run", action="store_true", help="for learn: write the prompt only")
+    lm.add_argument("--reply", help="for learn: use a saved JSON reply")
+    sp.set_defaults(fn=cmd_spotlight)
+
     args = p.parse_args(argv)
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except (WriterError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
