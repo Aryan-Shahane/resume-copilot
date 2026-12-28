@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Resume Copilot</title>
+<style>
+  /* Matches aryan-shahane.github.io: black, white serif headlines, Arial labels, lime accent. */
+  :root {
+    --bg: #000; --panel: #0e0e0e; --raise: #161616; --ink: #fff; --muted: #bcbcbc; --dim: #8a8a8a;
+    --line: #262626; --edge: #626262; --accent: #dcffac; --accent-ink: #101510;
+    --ok: #dcffac; --warn: #ffd88a; --bad: #ff8f84; --serif: "Times New Roman", Times, serif;
+    --sans: Arial, "Helvetica Neue", sans-serif; --radius: 6px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 14px/1.45 var(--sans); color: var(--ink); background: var(--bg); display: flex; letter-spacing: -0.1px; }
+  ::selection { background: var(--accent); color: var(--accent-ink); }
+  nav { width: 210px; background: #000; border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 20px 12px; flex: none; }
+  nav .brand { font: 700 14px var(--sans); letter-spacing: -0.63px; padding: 0 10px 22px; text-transform: lowercase; }
+  nav .brand small { display: block; font: 400 12px var(--sans); color: var(--accent); margin-top: 3px; letter-spacing: -0.12px; text-transform: none; }
+  nav button { all: unset; cursor: pointer; padding: 8px 10px; margin: 1px 0; display: flex; justify-content: space-between; align-items: baseline;
+               font: 17px var(--serif); letter-spacing: -0.4px; color: var(--muted); border-radius: 4px; }
+  nav button:hover { color: #fff; }
+  nav button.on { color: #fff; }
+  nav button.on::before { content: "\27F6"; margin-right: 8px; color: var(--accent); }
+  nav button.on { justify-content: flex-start; }
+  nav button.on .count { margin-left: auto; }
+  nav .count { color: var(--dim); font: 12px var(--sans); }
+  nav .foot { margin-top: auto; font-size: 12px; color: var(--dim); padding: 10px; }
+  main { flex: 1; overflow: auto; padding: 30px 38px 48px; }
+  h1 { font: 400 34px/1.1 var(--serif); letter-spacing: -0.8px; margin: 0 0 8px; }
+  h2 { font: 400 21px var(--serif); letter-spacing: -0.4px; margin: 0 0 10px; }
+  h3 { font: 700 12px var(--sans); text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 18px 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 24px; max-width: 760px; font: 17px/1.45 var(--serif); letter-spacing: -0.3px; }
+  .sub b { color: #fff; font-weight: 400; border-bottom: 1px solid var(--accent); }
+  code { font: 12.5px Consolas, monospace; color: var(--accent); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+  .grid { display: grid; gap: 12px; }
+  .g3 { grid-template-columns: repeat(3, 1fr); }
+  .g2 { grid-template-columns: 1fr 1fr; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+  input[type=text], input[type=password], input[type=url], textarea, select {
+    width: 100%; border: 1px solid #333; border-radius: var(--radius); padding: 9px 11px; font: inherit; background: #050505; color: var(--ink); }
+  input::placeholder, textarea::placeholder { color: #5c5c5c; }
+  input[type=checkbox] { accent-color: var(--accent); }
+  input[type=file] { color: var(--muted); }
+  select option { background: #111; }
+  textarea { resize: vertical; min-height: 120px; }
+  textarea.code { font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace; min-height: 480px; white-space: pre; tab-size: 2; color: #e8e8e8; }
+  input:focus, textarea:focus, select:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+  .btn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 8px 15px; border-radius: 4px;
+         border: 1px solid var(--edge); color: #f6f6f6; font: 13px var(--sans); }
+  .btn:hover { border-color: #fff; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 8px 18px; font-size: 14px; }
+  .btn.primary:hover { filter: brightness(1.06); }
+  .btn.danger { color: var(--bad); border-color: #5a2c28; }
+  .btn[disabled] { opacity: .35; pointer-events: none; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .spread { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .muted { color: var(--muted); } .small { font-size: 12px; }
+  .pill { white-space: nowrap; display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: 12px; border: 1px solid var(--edge); color: var(--muted); }
+  .pill.ready, .pill.offer { border-color: var(--accent); color: var(--accent); }
+  .pill.submitted, .pill.oa, .pill.interview { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .pill.rejected, .pill.withdrawn { border-color: #5a2c28; color: var(--bad); }
+  .stat { background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .stat b { display: block; font: 400 30px/1.1 var(--serif); letter-spacing: -0.6px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .notice { border-radius: 8px; padding: 11px 13px; margin-bottom: 14px; background: #121a0b; border: 1px solid #3c4a2a; color: #e9ffd0; }
+  .notice b { color: var(--accent); font-weight: 400; }
+  .notice.warn { background: #1d1708; border-color: #4d3d14; color: #ffe9b8; }
+  .notice.warn b { color: var(--warn); }
+  .notice.bad { background: #200d0b; border-color: #5a2c28; color: #ffd2cd; }
+  .list { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .item { padding: 11px 13px; border-bottom: 1px solid var(--line); cursor: pointer; background: var(--panel); }
+  .item b { font: 400 16px var(--serif); letter-spacing: -0.3px; }
+  .item:last-child { border-bottom: 0; }
+  .item:hover { background: var(--raise); }
+  .item.on { background: var(--raise); box-shadow: inset 2px 0 0 var(--accent); }
+  .split { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 16px 0 14px; }
+  .tabs button { all: unset; cursor: pointer; padding: 8px 12px; border-bottom: 1px solid transparent; color: var(--muted); font: 16px var(--serif); letter-spacing: -0.3px; margin-bottom: -1px; }
+  .tabs button:hover { color: #fff; }
+  .tabs button.on { color: #fff; border-color: var(--accent); }
+  .pagewrap { overflow: hidden; }
+  iframe.page { width: 816px; height: 1056px; padding: 48px; border: 0; background: #fff; box-shadow: 0 0 0 1px #222, 0 18px 50px rgba(0,0,0,.6); transform-origin: 0 0; }
+  iframe { width: 100%; height: 76vh; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .report { font-size: 13.5px; }
+  .report table { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 13px; }
+  .report th, .report td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
+  .report th { color: var(--muted); font-weight: 400; background: var(--raise); }
+  .report h1 { font-size: 24px; } .report h2 { font-size: 19px; margin-top: 22px; } .report h3 { margin-top: 14px; }
+  .report code { background: #1a1a1a; padding: 0 4px; border-radius: 3px; }
+  .report del { color: var(--bad); }
+  .report strong { color: #fff; }
+  #busy { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: none; align-items: center; justify-content: center; z-index: 9; }
+  #busy .box { background: #111; border: 1px solid #2a2a2a; padding: 22px 26px; border-radius: 12px; display: flex; gap: 14px; align-items: center; max-width: 440px; font: 17px var(--serif); letter-spacing: -0.3px; }
+  .spin { width: 22px; height: 22px; border: 2px solid #2d3a1f; border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; flex: none; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  #toast { position: fixed; bottom: 18px; right: 18px; max-width: 520px; padding: 11px 15px; border-radius: 8px; background: #161616; border: 1px solid #333; color: #fff;
+           display: none; z-index: 10; white-space: pre-wrap; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
+  #toast::before { content: "\25CF  "; color: var(--accent); }
+  #toast.bad { border-color: #5a2c28; } #toast.bad::before { color: var(--bad); }
+  .hidden { display: none !important; }
+  .steps { counter-reset: step; }
+  .step h2::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 24px; height: 24px;
+                     margin-right: 10px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font: 13px var(--sans); vertical-align: 3px; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 10px; border: 2px solid #000; }
+  ::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="brand">resume copilot<small id="who"></small></div>
+  <button data-view="tailor" class="on">New resume</button>
+  <button data-view="apps">Applications <span class="count" id="nApps"></span></button>
+  <button data-view="spotlight">Spotlight <span class="count" id="nRefs"></span></button>
+  <button data-view="history">History <span class="count" id="nFacts"></span></button>
+  <button data-view="settings">Settings</button>
+  <div class="foot" id="foot"></div>
+</nav>
+
+<main>
+  <!-- ======================= TAILOR ======================= -->
+  <section id="v-tailor">
+    <h1>New resume</h1>
+    <p class="sub">Paste a job posting. The writer picks your most relevant experiences, writes bullets that cite your verified
+      facts, and every bullet is checked in code before it reaches the page.</p>
+    <div id="sampleNote" class="notice warn hidden">You're using the <b>sample history</b> (Jordan Example). Put your own in <b>History</b> first.</div>
+    <div class="card">
+      <div class="grid g3">
+        <div><label>Company</label><input type="text" id="tCompany" placeholder="Lakeview Commerce"></div>
+        <div><label>Role</label><input type="text" id="tTitle" placeholder="Data Engineer Intern"></div>
+        <div><label>Posting link (optional)</label><input type="url" id="tUrl" placeholder="https://..."></div>
+      </div>
+      <div style="margin-top:12px"><label>Job posting</label>
+        <textarea id="tJob" style="min-height:260px" placeholder="Paste the full job description here"></textarea></div>
+      <div class="spread" style="margin-top:12px">
+        <label class="row" style="font-weight:400;color:var(--ink);margin:0"><input type="checkbox" id="tForce"> Replace an existing application with the same name</label>
+        <div class="row">
+          <button class="btn" id="tPaste">Copy prompt for ChatGPT</button>
+          <button class="btn primary" id="tApi">Generate with API</button>
+        </div>
+      </div>
+      <p class="small muted" id="tKeyHint" style="margin:8px 0 0"></p>
+    </div>
+  </section>
+
+  <!-- ======================= APPLICATIONS ======================= -->
+  <section id="v-apps" class="hidden">
+    <h1>Applications</h1>
+    <p class="sub">Every resume you've built, with its review report, files and status.</p>
+    <div class="split">
+      <div class="list" id="appList"></div>
+      <div id="appDetail" class="card"><p class="muted">Pick an application.</p></div>
+    </div>
+  </section>
+
+  <!-- ======================= SPOTLIGHT ======================= -->
+  <section id="v-spotlight" class="hidden">
+    <h1>Spotlight</h1>
+    <p class="sub">Add resumes you admire. Spotlight measures how they're written and turns that into <b>practices</b>
+      (form, not content). The writer only ever sees the practices, never the resumes. Any generated bullet that shares
+      6 or more words in a row with a reference is dropped as copied.</p>
+    <div class="grid g2">
+      <div class="card">
+        <h2>Add a reference</h2>
+        <label>Files (PDF, DOCX, TXT, MD, TEX)</label>
+        <input type="file" id="sFiles" multiple accept=".pdf,.docx,.txt,.md,.tex">
+        <h3>…or paste text</h3>
+        <input type="text" id="sName" placeholder="Name, e.g. Stripe SWE intern" style="margin-bottom:8px">
+        <textarea id="sText" placeholder="Paste a resume's text"></textarea>
+        <div class="row" style="margin-top:10px"><button class="btn primary" id="sAdd">Add</button></div>
+      </div>
+      <div class="card">
+        <h2>References <span class="muted small" id="sCount"></span></h2>
+        <div class="list" id="refList"></div>
+        <h3>What they have in common</h3>
+        <div class="grid g3" id="stats"></div>
+        <p class="small muted" id="statsMore"></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="spread"><h2 style="margin:0">Practices</h2>
+        <div class="row"><button class="btn" id="lPaste">Copy prompt for ChatGPT</button><button class="btn primary" id="lApi">Learn with API</button></div></div>
+      <p class="small muted">Used in every new resume. Edit freely: one practice per line.</p>
+      <textarea id="practices" style="min-height:180px"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn" id="pSave">Save practices</button></div>
+      <div id="learnPaste" class="hidden" style="margin-top:16px">
+        <div class="notice">Prompt copied. Paste it into ChatGPT (or any chat model), then paste its reply below.</div>
+        <textarea id="lReply" placeholder="Paste the JSON reply here"></textarea>
+        <div class="row" style="margin-top:8px"><button class="btn primary" id="lSave">Use this reply</button></div>
+      </div>
+      <div id="rejected" class="notice warn hidden" style="margin-top:12px"></div>
+    </div>
+  </section>
+
+  <!-- ======================= HISTORY ======================= -->
+  <section id="v-history" class="hidden">
+    <h1>History</h1>
+    <p class="sub">Everything you've done, as facts. Only facts with <code>status: verified</code> are ever used.
+      Saving checks the file first and keeps the previous version as a <code>.bak.yaml</code>.</p>
+    <div class="grid g3" id="hStats" style="margin-bottom:16px"></div>
+    <div id="hProblems"></div>
+    <div class="card">
+      <div class="spread">
+        <div class="tabs" style="margin:0;border:0">
+          <button class="on" data-raw="history">history.yaml</button>
+          <button data-raw="preferences">preferences.yaml (layout and rules)</button>
+        </div>
+        <div class="row">
+          <button class="btn" id="hNotepad">Open in Notepad</button>
+          <button class="btn" id="hFolder">Open data folder</button>
+          <button class="btn primary" id="hSave">Save</button>
+        </div>
+      </div>
+      <textarea class="code" id="raw" spellcheck="false" style="margin-top:10px"></textarea>
+    </div>
+  </section>
+
+  <!-- ======================= SETTINGS ======================= -->
+  <section id="v-settings" class="hidden">
+    <h1>Settings</h1>
+    <p class="sub">Without an API key, use <b>Copy prompt for ChatGPT</b>: paste the prompt into ChatGPT and paste its reply back.
+      Everything is checked the same way either way.</p>
+    <div class="card">
+      <h2>OpenAI</h2>
+      <div class="grid g2">
+        <div><label>API key <span class="muted" id="keyState"></span></label><input type="password" id="sKey" placeholder="sk-..." autocomplete="off"></div>
+        <div><label>Model</label><input type="text" id="sModel"></div>
+      </div>
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="sSave">Save</button><button class="btn danger" id="sClear">Remove key</button></div>
+      <p class="small muted">Stored in <code>.env</code> in your data folder, on this computer only.</p>
+    </div>
+    <div class="card">
+      <h2>About</h2>
+      <p>Data folder: <code id="dataDir"></code> <button class="btn" id="setFolder" style="margin-left:6px">Open</button></p>
+      <p>PDF engine: <span id="engine"></span></p>
+      <p class="muted small">Source: github.com/Aryan-Shahane/resume-copilot</p>
+    </div>
+  </section>
+</main>
+
+<div id="busy"><div class="box"><div class="spin"></div><div id="busyText">Working…</div></div></div>
+<div id="toast"></div>
+
+<script>
+const TOKEN = "__TOKEN__";
+let S = null, current = null, rawName = "history", appTab = "preview";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function api(path, body) {
+  const opt = { method: body === undefined ? "GET" : "POST", headers: { "X-Token": TOKEN } };
+  if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch("/api/" + path, opt);
+  const j = await r.json().catch(() => ({ error: "Bad response from the app." }));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function toast(msg, bad) { const t = $("toast"); t.textContent = msg; t.className = bad ? "bad" : ""; t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", bad ? 9000 : 3500); }
+async function busy(text, fn) {
+  $("busyText").textContent = text; $("busy").style.display = "flex";
+  try { return await fn(); } catch (e) { toast(e.message, true); } finally { $("busy").style.display = "none"; }
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+}
+
+// ---------- navigation
+function show(view) {
+  document.querySelectorAll("nav button[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === view));
+  document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "v-" + view));
+  if (view === "history") loadRaw(rawName);
+}
+document.querySelectorAll("nav button[data-view]").forEach(b => b.onclick = () => show(b.dataset.view));
+
+// ---------- global state
+function render(state) {
+  S = state; const c = S.check || {};
+  $("who").textContent = c.name || "";
+  $("nApps").textContent = S.applications.length || "";
+  $("nRefs").textContent = S.references.length || "";
+  $("nFacts").textContent = c.facts ? c.facts + " facts" : "";
+  $("foot").textContent = S.has_key ? "Writer: " + S.model : "No API key: copy and paste mode";
+  $("sampleNote").classList.toggle("hidden", !c.sample);
+  $("tApi").disabled = !S.has_key;
+  $("lApi").disabled = !S.has_key || !S.references.length;
+  $("lPaste").disabled = !S.references.length;
+  $("tKeyHint").textContent = S.has_key ? `Uses ${S.model}; costs a few cents per resume.` :
+    "No API key set: use Copy prompt for ChatGPT, or add a key in Settings.";
+  renderApps(); renderSpotlight(); renderHistory(); renderSettings();
+}
+async function refresh() { render(await api("state")); }
+
+// ---------- tailor
+function tailorBody(mode) {
+  return { job: $("tJob").value, company: $("tCompany").value.trim(), title: $("tTitle").value.trim(),
+           url: $("tUrl").value.trim(), force: $("tForce").checked, mode };
+}
+$("tApi").onclick = () => busy("Writing your resume. This usually takes under a minute…", async () => {
+  const a = await api("tailor", tailorBody("api")); await refresh(); openApp(a.name, a); toast("Resume built. Review it below.");
+});
+$("tPaste").onclick = () => busy("Preparing the prompt…", async () => {
+  const a = await api("tailor", tailorBody("paste")); await copy(a.paste_prompt); await refresh(); openApp(a.name, a);
+  toast("Prompt copied. Paste it into ChatGPT, then paste the reply here.");
+});
+
+// ---------- applications
+function renderApps() {
+  $("appList").innerHTML = S.applications.length ? S.applications.map(a => `
+    <div class="item ${current && current.name === a.name ? "on" : ""}" data-app="${esc(a.name)}">
+      <div class="spread"><b>${esc(a.label)}</b><span class="pill ${esc(a.status)}">${esc(a.status)}</span></div>
+      <div class="small muted">${esc((a.created || "").slice(0, 10))}${a.done ? "" : " · waiting for reply"}</div>
+    </div>`).join("") : `<div class="item muted">No applications yet.</div>`;
+  $("appList").querySelectorAll("[data-app]").forEach(el => el.onclick = () => openApp(el.dataset.app));
+}
+async function openApp(name, data) {
+  show("apps");
+  current = data || await busy("Loading…", () => api("app/" + encodeURIComponent(name)));
+  if (!current) return;
+  renderApps(); renderApp();
+}
+function fileUrl(f) { return `/file/${encodeURIComponent(current.name)}/${f}?t=${TOKEN}&v=${Date.now()}`; }
+function renderApp() {
+  const a = current, m = a.meta, r = m.result;
+  const stages = S.stages.map(s => `<option ${s === m.status ? "selected" : ""}>${s}</option>`).join("");
+  let html = `<div class="spread"><div><h2 style="margin:0">${esc(m.label)}</h2>
+      <div class="small muted">${esc((m.created || "").replace("T", " "))}${m.url ? ` · <span>${esc(m.url)}</span>` : ""}</div></div>
+    <div class="row"><select id="aStage" style="width:auto">${stages}</select>
+      <button class="btn" data-open="folder">Open folder</button>
+      ${a.files.includes("resume.pdf") ? `<button class="btn primary" data-open="resume.pdf">Open PDF</button>` : ""}</div></div>`;
+  if (!r) {
+    html += `<div class="steps" style="margin-top:16px">
+      <div class="step"><h2>Paste this prompt into ChatGPT</h2>
+        <div class="row"><button class="btn primary" id="aCopy">Copy prompt again</button>
+        <span class="small muted">Any chat model works. Ask it to reply with JSON only.</span></div></div>
+      <div class="step" style="margin-top:16px"><h2>Paste its reply here</h2>
+        <textarea id="aReply" style="min-height:200px" placeholder='{"requirements": [...], "sections": [...], ...}'></textarea>
+        <div class="row" style="margin-top:8px"><button class="btn primary" id="aBuild">Build resume</button></div></div></div>`;
+  } else {
+    const probs = (r.problems || []).map(p => `<div class="notice warn">${esc(p)}</div>`).join("");
+    html += `<div class="grid g3" style="margin-top:14px">
+        <div class="stat"><b>${r.bullets_kept}</b><span>bullets kept${r.flagged ? ` · ${r.flagged} flagged` : ""}</span></div>
+        <div class="stat"><b>${r.bullets_dropped}</b><span>dropped by checks</span></div>
+        <div class="stat"><b>${(r.gaps || []).length}</b><span>requirements you don't meet</span></div></div>
+      <div style="margin-top:12px">${probs}</div>
+      <div class="tabs">${[["preview","Preview"],["review","Review report"],["edit","Edit"],["job","Job posting"]]
+        .map(([k, v]) => `<button data-tab="${k}" class="${appTab === k ? "on" : ""}">${v}</button>`).join("")}</div>
+      <div id="aBody"></div>`;
+  }
+  $("appDetail").innerHTML = html;
+  $("aStage").onchange = (e) => busy("Saving…", async () => { current = await api("status", { app: a.name, stage: e.target.value }); await refresh(); });
+  $("appDetail").querySelectorAll("[data-open]").forEach(b => b.onclick = () => api("open", { app: a.name, what: b.dataset.open }).catch(e => toast(e.message, true)));
+  if (!r) {
+    $("aCopy").onclick = async () => { await copy(a.paste_prompt); toast("Prompt copied."); };
+    $("aBuild").onclick = () => busy("Checking every bullet and building the PDF…", async () => {
+      current = await api("reply", { app: a.name, reply: $("aReply").value }); appTab = "preview"; await refresh(); renderApp(); toast("Resume built.");
+    });
+    return;
+  }
+  $("appDetail").querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { appTab = b.dataset.tab; renderApp(); });
+  const body = $("aBody");
+  if (appTab === "preview") {
+    body.innerHTML = a.files.includes("resume.html") ? `<div class="pagewrap" id="pw"><iframe class="page" src="${fileUrl("resume.html")}"></iframe></div>
+      <p class="small muted">Same layout as the PDF. ${a.files.includes("resume.pdf") ? "Use Open PDF for the file you submit." : ""}</p>`
+      : `<p class="muted">No preview yet.</p>`;
+    fitPage();
+  } else if (appTab === "review") {
+    body.innerHTML = `<div class="report">${a.changes_html}</div>`;
+  } else if (appTab === "edit") {
+    body.innerHTML = `<p class="small muted">Edit the wording, then rebuild. Text you type here isn't re-checked against your facts, so keep it true.</p>
+      <textarea class="code" id="aYaml" spellcheck="false"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn primary" id="aRebuild">Save and rebuild PDF</button></div>`;
+    $("aYaml").value = a.resume_yaml;
+    $("aRebuild").onclick = () => busy("Rebuilding…", async () => {
+      current = await api("rerender", { app: a.name, resume_yaml: $("aYaml").value }); appTab = "preview"; renderApp(); toast("Rebuilt.");
+    });
+  } else {
+    body.innerHTML = `<pre style="white-space:pre-wrap;font:inherit">${esc(a.job)}</pre>`;
+  }
+}
+
+function fitPage() {  // show the letter-size page scaled to the panel's width
+  const w = $("pw"); if (!w) return;
+  const k = Math.min(1, w.clientWidth / 820); w.firstElementChild.style.transform = `scale(${k})`; w.style.height = (1060 * k) + "px";
+}
+window.addEventListener("resize", fitPage);
+
+// ---------- spotlight
+function renderSpotlight() {
+  $("sCount").textContent = S.references.length ? `(${S.references.length})` : "";
+  $("refList").innerHTML = S.references.length ? S.references.map(r => `
+    <div class="item spread" style="cursor:default"><div><b>${esc(r.name)}</b><div class="small muted">${r.bullets} bullets found</div></div>
+    <button class="btn danger" data-unref="${esc(r.name)}">Remove</button></div>`).join("")
+    : `<div class="item muted" style="cursor:default">None yet. Add 3 to 10 strong resumes for roles like yours.</div>`;
+  $("refList").querySelectorAll("[data-unref]").forEach(b => b.onclick = () =>
+    busy("Removing…", async () => render(await api("unreference", { name: b.dataset.unref }))));
+  const st = S.stats || {};
+  $("stats").innerHTML = st.bullets ? [
+    [st.median_words + " words", "typical bullet"], [st.pct_with_number + "%", "bullets with a number"],
+    [st.pct_past_tense_start + "%", "start with a past-tense verb"]].map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join("")
+    : `<p class="muted small">Add references to see measurements.</p>`;
+  $("statsMore").textContent = st.bullets ? `Common openers: ${(st.top_opening_verbs || []).join(", ")}. ` +
+    `Section order: ${(st.common_section_order || []).join(" → ")}. ${st.bullets_per_resume} bullets per resume.` : "";
+  if (document.activeElement !== $("practices")) $("practices").value = (S.practices || []).join("\n");
+}
+function readFile(f) { return new Promise((res, rej) => { const r = new FileReader();
+  r.onload = () => res(r.result.split(",")[1]); r.onerror = rej; r.readAsDataURL(f); }); }
+$("sAdd").onclick = () => busy("Reading…", async () => {
+  const files = [...$("sFiles").files]; let state = null;
+  for (const f of files) state = await api("reference", { name: f.name, data: await readFile(f) });
+  if ($("sText").value.trim()) state = await api("reference", { name: $("sName").value.trim() || "pasted resume", text: $("sText").value });
+  if (!state) throw new Error("Choose a file or paste some text.");
+  $("sFiles").value = ""; $("sText").value = ""; $("sName").value = ""; render(state); toast("Added.");
+});
+function showLearned(r) {
+  render(r.state); const rej = $("rejected");
+  rej.classList.toggle("hidden", !r.rejected.length);
+  rej.innerHTML = r.rejected.length ? "<b>Rejected because they quote a reference:</b><br>" + r.rejected.map(esc).join("<br>") : "";
+  $("learnPaste").classList.add("hidden"); toast(`Saved ${r.practices.length} practices.`);
+}
+$("lApi").onclick = () => busy("Studying your references…", async () => showLearned(await api("learn", { mode: "api" })));
+$("lPaste").onclick = () => busy("Preparing…", async () => {
+  const r = await api("learn", { mode: "paste" }); await copy(r.paste_prompt); $("learnPaste").classList.remove("hidden");
+});
+$("lSave").onclick = () => busy("Checking practices…", async () => showLearned(await api("learn_reply", { reply: $("lReply").value })));
+$("pSave").onclick = () => busy("Saving…", async () => {
+  render(await api("practices", { practices: $("practices").value.split("\n").map(s => s.replace(/^\s*[-*\d.]+\s*/, "").trim()).filter(Boolean) }));
+  toast("Practices saved.");
+});
+
+// ---------- history
+function renderHistory() {
+  const c = S.check || {};
+  if (c.error) { $("hStats").innerHTML = ""; $("hProblems").innerHTML = `<div class="notice bad"><b>history.yaml can't be read:</b> ${esc(c.error)}</div>`; return; }
+  $("hStats").innerHTML = [[c.entries, "entries"], [c.facts, "facts"], [c.facts - c.unverified.length, "verified (usable)"]]
+    .map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join("");
+  let p = c.problems.map(x => `<div class="notice bad">${esc(x)}</div>`).join("");
+  if (c.archived.length) p += `<div class="notice small">Kept but never placed on a resume: ${esc(c.archived.join(", "))}</div>`;
+  $("hProblems").innerHTML = p;
+}
+async function loadRaw(name) {
+  rawName = name;
+  document.querySelectorAll("[data-raw]").forEach(b => b.classList.toggle("on", b.dataset.raw === name));
+  try { $("raw").value = (await api("raw/" + name)).text; } catch (e) { toast(e.message, true); }
+}
+document.querySelectorAll("[data-raw]").forEach(b => b.onclick = () => loadRaw(b.dataset.raw));
+$("hSave").onclick = () => busy("Checking and saving…", async () => { render(await api("raw", { name: rawName, text: $("raw").value })); toast("Saved."); });
+$("hNotepad").onclick = () => api("open", { what: rawName }).catch(e => toast(e.message, true));
+$("hFolder").onclick = $("setFolder").onclick = () => api("open", { what: "data" }).catch(e => toast(e.message, true));
+$("raw").addEventListener("keydown", (e) => {
+  if (e.key === "Tab") { e.preventDefault(); const t = e.target, s = t.selectionStart; t.setRangeText("  ", s, t.selectionEnd, "end"); }
+  if (e.key === "s" && e.ctrlKey) { e.preventDefault(); $("hSave").click(); }
+});
+
+// ---------- settings
+function renderSettings() {
+  $("keyState").textContent = S.has_key ? "(set)" : "(not set)";
+  if (document.activeElement !== $("sModel")) $("sModel").value = S.model;
+  $("dataDir").textContent = S.data;
+  $("engine").textContent = S.pdf_engine ? S.pdf_engine : "none found: resumes are saved as .tex and .html only";
+}
+$("sSave").onclick = () => busy("Saving…", async () => {
+  const body = { model: $("sModel").value }; if ($("sKey").value.trim()) body.api_key = $("sKey").value;
+  render(await api("settings", body)); $("sKey").value = ""; toast("Saved.");
+});
+$("sClear").onclick = () => busy("Removing…", async () => { render(await api("settings", { api_key: "" })); toast("Key removed."); });
+
+// ---------- start
+setInterval(() => api("heartbeat", {}).catch(() => {}), 3000);
+refresh().catch(e => toast(e.message, true));
+</script>
+</body>
+</html>
