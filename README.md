@@ -45,6 +45,7 @@ All text is escaped before it goes into the LaTeX template, so content can't inj
 - **Spotlight:** reference resumes and the practices learned from them.
 - **History:** edit `history.yaml` and `preferences.yaml`. Saving validates the file and keeps a `.bak.yaml`.
 - **Settings:** who writes. **ChatGPT (your account)** runs OpenAI's Codex CLI (`npm install -g @openai/codex`, then `codex login`), so the resume comes from your ChatGPT plan with no API key. It uses `codex exec` with a strict `--output-schema`, in a read-only sandbox in an empty folder, with `--ephemeral`. **OpenAI API key** is billed per token. **Copy and paste** works with any chat model. Every bullet goes through the same checks whichever one writes.
+- **While you wait:** a progress panel lists the stages (writing, Gemini review, revision, checks, PDF) with the current one highlighted and a timer, and the app chimes when the resume is ready (a lower tone on failure). The window title flashes if it isn't in front. The chime can be turned off in Settings.
 - **Gemini review (optional):** paste a Gemini API key from Google AI Studio into Settings (it's tested before it's saved). Gemini then reads the posting on its own, lists requirements the draft's table left out, names stronger facts that went unused, and critiques weak bullets. The writer revises once with that critique, and the evidence checks run again on the revision. The critique appears at the top of the review report. If Gemini fails (quota, network), the first draft is used and the report says so. Code: `copilot/reviewer.py`.
 
 The app is a local web UI shown in a Microsoft Edge app window. Its server listens on `127.0.0.1` only, and every request must carry a random token created at launch. It exits when you close the window. PDFs come from LaTeX when it's installed; otherwise Google Chrome (or Edge, if Chrome isn't installed) prints the HTML version of the template, so nothing extra needs installing.
@@ -60,7 +61,7 @@ pip install -r requirements.txt
 copy .env.example .env      # then add your OPENAI_API_KEY
 ```
 
-PDFs are built with [Tectonic](https://tectonic-typesetting.github.io/) or pdflatex if either is installed. Otherwise headless Google Chrome prints `resume.html`, with Microsoft Edge as the fallback. Every PDF is checked for page count and for text that can be extracted (as ATS software does). The `.tex` file is always written too, for Overleaf.
+The template is [Jake's Resume](https://github.com/jakegut/resume) (MIT, Jake Gutierrez), the LaTeX resume template popular on Overleaf. PDFs are built with [Tectonic](https://tectonic-typesetting.github.io/) or pdflatex if either is installed; the app also looks for Tectonic in `%LOCALAPPDATA%\ResumeCopilot\tectonic\`. Otherwise headless Google Chrome prints `resume.html`, with Microsoft Edge as the fallback. Every PDF is checked for page count and for text that can be extracted (as ATS software does). The `.tex` file is always written too, for Overleaf.
 
 ```powershell
 python -m copilot check
