@@ -28,7 +28,7 @@ import yaml
 from . import service, spotlight, store
 from .models import History, Layout, Resume
 from .render import find_edge, find_engine
-from .writer import WriterError, default_model, has_api_key
+from .writer import WriterError, codex_status, default_model, has_api_key, writer_mode
 
 UI = store.BUNDLE / "copilot" / "ui.html" if (store.BUNDLE / "copilot" / "ui.html").exists() \
     else Path(__file__).with_name("ui.html")
@@ -53,9 +53,12 @@ def _state() -> dict:
         check = service.check()
     except Exception as e:  # broken history.yaml: still open the app so it can be fixed
         check = {"error": str(e), "data": str(store.DATA)}
+    mode = writer_mode()
     return {
         "check": check,
         "has_key": has_api_key(),
+        "writer": mode,
+        "can_write": mode == "chatgpt" or (mode == "openai" and has_api_key()),
         "model": default_model(),
         "pdf_engine": "LaTeX" if find_engine() else ("Edge" if find_edge() else None),
         "references": [{"name": n, "bullets": len(spotlight.bullets_of(t)), "chars": len(t)}
@@ -215,7 +218,11 @@ def handle(method: str, path: str, body: dict) -> object:
         return _state()
 
     # ---- settings
+    if route == ("GET", "codex"):
+        return codex_status()
     if route == ("POST", "settings"):
+        if body.get("writer") in ("chatgpt", "openai", "paste"):
+            store.save_env_value("COPILOT_WRITER", body["writer"])
         if "api_key" in body:
             store.save_env_value("OPENAI_API_KEY", body["api_key"].strip())
         if body.get("model"):

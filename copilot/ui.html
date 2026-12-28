@@ -101,6 +101,11 @@
   #toast::before { content: "\25CF  "; color: var(--accent); }
   #toast.bad { border-color: #5a2c28; } #toast.bad::before { color: var(--bad); }
   .hidden { display: none !important; }
+  label.opt { display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; border: 1px solid var(--line); border-radius: 8px;
+              cursor: pointer; color: var(--ink); font-size: 13.5px; margin: 0; background: var(--raise); }
+  label.opt b { font: 400 16px var(--serif); letter-spacing: -0.3px; }
+  label.opt:has(input:checked) { border-color: var(--accent); }
+  label.opt input { accent-color: var(--accent); margin-top: 4px; }
   .steps { counter-reset: step; }
   .step h2::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 24px; height: 24px;
                      margin-right: 10px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font: 13px var(--sans); vertical-align: 3px; }
@@ -213,7 +218,20 @@
     <p class="sub">Without an API key, use <b>Copy prompt for ChatGPT</b>: paste the prompt into ChatGPT and paste its reply back.
       Everything is checked the same way either way.</p>
     <div class="card">
-      <h2>OpenAI</h2>
+      <h2>Writer</h2>
+      <p class="small muted" style="margin-top:-4px">Who writes the bullets. Every bullet is checked against your facts either way.</p>
+      <div class="grid" id="writerOpts" style="gap:8px">
+        <label class="opt"><input type="radio" name="writer" value="chatgpt"> <span><b>ChatGPT (your account)</b><br>
+          <span class="muted">Uses your ChatGPT plan through OpenAI's Codex CLI. No API key.</span>
+          <span class="small" id="codexState"></span></span></label>
+        <label class="opt"><input type="radio" name="writer" value="openai"> <span><b>OpenAI API key</b><br>
+          <span class="muted">Pay per use, a few cents per resume. Key below.</span></span></label>
+        <label class="opt"><input type="radio" name="writer" value="paste"> <span><b>Copy and paste</b><br>
+          <span class="muted">Copy the prompt into any chat (ChatGPT, Gemini, Claude) and paste the reply back.</span></span></label>
+      </div>
+    </div>
+    <div class="card">
+      <h2>OpenAI API key</h2>
       <div class="grid g2">
         <div><label>API key <span class="muted" id="keyState"></span></label><input type="password" id="sKey" placeholder="sk-..." autocomplete="off"></div>
         <div><label>Model</label><input type="text" id="sModel"></div>
@@ -264,7 +282,7 @@ function show(view) {
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "v-" + view));
   if (view === "history") loadRaw(rawName);
 }
-document.querySelectorAll("nav button[data-view]").forEach(b => b.onclick = () => show(b.dataset.view));
+document.querySelectorAll("nav button[data-view]").forEach(b => b.onclick = () => { show(b.dataset.view); if (b.dataset.view === "settings") checkCodex(); });
 
 // ---------- global state
 function render(state) {
@@ -273,12 +291,16 @@ function render(state) {
   $("nApps").textContent = S.applications.length || "";
   $("nRefs").textContent = S.references.length || "";
   $("nFacts").textContent = c.facts ? c.facts + " facts" : "";
-  $("foot").textContent = S.has_key ? "Writer: " + S.model : "No API key: copy and paste mode";
+  const WRITERS = { chatgpt: "ChatGPT (your account)", openai: "OpenAI API · " + S.model, paste: "Copy and paste" };
+  $("foot").textContent = "Writer: " + (S.can_write ? WRITERS[S.writer] : "Copy and paste");
   $("sampleNote").classList.toggle("hidden", !c.sample);
-  $("lApi").disabled = !S.has_key || !S.references.length;
+  $("lApi").disabled = !S.can_write || !S.references.length;
+  $("lApi").textContent = S.writer === "chatgpt" ? "Learn with ChatGPT" : "Learn with API";
   $("lPaste").disabled = !S.references.length;
-  $("tKeyHint").textContent = S.has_key ? `Writes with ${S.model} (a few cents per resume). Ctrl+Enter also works.` :
-    "No API key: this copies a prompt for ChatGPT, then you paste its reply back. Add a key in Settings to skip that.";
+  $("tKeyHint").textContent = !S.can_write
+    ? "Copy and paste: this copies a prompt for ChatGPT, then you paste its reply back. Pick a writer in Settings to skip that."
+    : S.writer === "chatgpt" ? "Writes with your ChatGPT account (usually 1–3 minutes). Ctrl+Enter also works."
+    : `Writes with ${S.model} (a few cents per resume). Ctrl+Enter also works.`;
   renderApps(); renderSpotlight(); renderHistory(); renderSettings();
 }
 async function refresh() { render(await api("state")); }
@@ -287,7 +309,8 @@ async function refresh() { render(await api("state")); }
 function buildResume() {
   const job = $("tJob").value;
   if (!job.trim()) return toast("Paste a job posting first.", true);
-  if (S.has_key) return busy("Writing your resume. This usually takes under a minute…", async () => {
+  if (S.can_write) return busy(S.writer === "chatgpt" ? "ChatGPT is writing your resume. This usually takes 1–3 minutes…"
+                                : "Writing your resume. This usually takes under a minute…", async () => {
     const a = await api("tailor", { job, mode: "api" }); $("tJob").value = ""; await refresh(); openApp(a.name, a); toast("Resume built.");
   });
   busy("Preparing the prompt…", async () => {
@@ -412,7 +435,7 @@ function showLearned(r) {
   rej.innerHTML = r.rejected.length ? "<b>Rejected because they quote a reference:</b><br>" + r.rejected.map(esc).join("<br>") : "";
   $("learnPaste").classList.add("hidden"); toast(`Saved ${r.practices.length} practices.`);
 }
-$("lApi").onclick = () => busy("Studying your references…", async () => showLearned(await api("learn", { mode: "api" })));
+$("lApi").onclick = () => busy("Studying your references (a minute or two)…", async () => showLearned(await api("learn", { mode: "api" })));
 $("lPaste").onclick = () => busy("Preparing…", async () => {
   const r = await api("learn", { mode: "paste" }); await copy(r.paste_prompt); $("learnPaste").classList.remove("hidden");
 });
@@ -447,7 +470,21 @@ $("raw").addEventListener("keydown", (e) => {
 });
 
 // ---------- settings
+async function checkCodex() {
+  $("codexState").innerHTML = "<br>Checking Codex…";
+  try {
+    const c = await api("codex");
+    $("codexState").innerHTML = c.signed_in ? '<br><span style="color:var(--accent)">&#9679; Signed in and ready.</span>'
+      : c.installed ? '<br><span style="color:var(--warn)">&#9679; Installed, not signed in. Open a terminal and run <code>codex login</code>.</span>'
+      : '<br><span style="color:var(--warn)">&#9679; Not installed. In a terminal: <code>npm install -g @openai/codex</code>, then <code>codex login</code>.</span>';
+  } catch (e) { $("codexState").textContent = " " + e.message; }
+}
+document.querySelectorAll('input[name=writer]').forEach(r => r.onchange = () => busy("Saving…", async () => {
+  render(await api("settings", { writer: r.value })); toast("Writer: " + r.parentElement.querySelector("b").textContent);
+  if (r.value === "chatgpt") checkCodex();
+}));
 function renderSettings() {
+  document.querySelectorAll('input[name=writer]').forEach(r => r.checked = r.value === S.writer);
   $("keyState").textContent = S.has_key ? "(set)" : "(not set)";
   if (document.activeElement !== $("sModel")) $("sModel").value = S.model;
   $("dataDir").textContent = S.data;

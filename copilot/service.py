@@ -173,10 +173,8 @@ def parse_reply(text: str) -> ComposeOutput:
 
 
 def run_writer(draft: Draft, model: str | None = None) -> tuple[ComposeOutput, dict]:
-    from .writer import call_openai, default_model
-    model = model or default_model()
-    output, usage = call_openai(draft.system, draft.user, model)
-    return output, {"mode": "openai", "model": model, "usage": usage}
+    from .writer import call
+    return call(draft.system, draft.user, model)
 
 
 def finish(app_dir: Path, output: ComposeOutput, writer: dict) -> dict:
@@ -265,12 +263,12 @@ def set_status(app_dir: Path, stage: str, note: str | None = None) -> dict:
 # ---------------------------------------------------------------- spotlight
 
 def learn_practices(model: str | None = None) -> dict:
-    from .writer import call_openai, default_model
+    from .writer import call
     texts = spotlight.load_references()
     if not texts:
         raise ValueError("Add at least one reference resume first.")
-    out, usage = call_openai(spotlight.LEARN_SYSTEM, spotlight.learn_prompt(texts),
-                             model or default_model(), schema=spotlight.PracticesOut)
+    out, _ = call(spotlight.LEARN_SYSTEM, spotlight.learn_prompt(texts), model,
+                  schema=spotlight.PracticesOut)
     return save_learned(out, texts)
 
 
