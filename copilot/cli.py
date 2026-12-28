@@ -55,10 +55,12 @@ def cmd_check(_: argparse.Namespace) -> int:
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:
         problems.append(f"duplicate ids: {dupes}")
+    # Entries whose kind no layout section accepts (e.g. kind: archive) stay in your
+    # history but are never placed on a resume. Listed so a typo in `kind` is noticed.
     kinds = {k for s in layout.sections for k in s.kinds}
-    for e in history.entries:
-        if e.kind not in kinds:
-            problems.append(f"entry '{e.id}' has kind '{e.kind}', which no layout section accepts")
+    archived = [f"{e.id} ({e.kind})" for e in history.entries if e.kind not in kinds]
+    if archived:
+        print(f"never placed on a resume (kind not in layout): {', '.join(archived)}")
     facts = [f for f, _ in history.fact_index().values()]
     unverified = [f.id for f in facts if f.status != "verified"]
     print(f"entries: {len(history.entries)}, facts: {len(facts)} "
