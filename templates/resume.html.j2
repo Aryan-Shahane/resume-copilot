@@ -1,5 +1,6 @@
-{# HTML twin of resume.tex.j2, printed to PDF with Edge when no LaTeX engine is installed.
-   Everything is autoescaped; the `bold` filter turns **bold** into <b>. Restyle freely. #}
+{# HTML twin of resume.tex.j2 (Jake's Resume layout, MIT, Jake Gutierrez). Used for the in-app
+   preview, and printed to PDF by Chrome when no LaTeX engine is installed.
+   Everything is autoescaped; the `bold` filter turns **bold** into <b>. #}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8,22 +9,25 @@
 <style>
   @page { size: Letter; margin: 0.5in; }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: Cambria, Georgia, "Times New Roman", serif; font-size: 10.5pt;
-         line-height: 1.25; color: #000; }
-  h1 { font-size: 21pt; text-align: center; margin: 0 0 3px; font-weight: 700; }
-  .contacts { text-align: center; font-size: 9.5pt; margin-bottom: 4px; }
-  .contacts a { color: inherit; text-decoration: none; }
-  .contacts .sep { margin: 0 5px; }
-  h2 { font-size: 12pt; font-variant: small-caps; letter-spacing: .3px; margin: 9px 0 3px;
-       border-bottom: 0.6px solid #000; padding-bottom: 1px; }
-  .entry { margin-bottom: 4px; break-inside: avoid; }
-  .row { display: flex; justify-content: space-between; gap: 12px; }
+  body { margin: 0; font-family: "Latin Modern Roman", "CMU Serif", "Computer Modern Serif", Cambria, Georgia, serif;
+         font-size: 11pt; line-height: 1.18; color: #000; }
+  h1 { font-size: 25pt; text-align: center; margin: 0 0 2px; font-weight: 700; font-variant: small-caps; }
+  .contacts { text-align: center; font-size: 10pt; margin-bottom: 2px; }
+  .contacts a { color: inherit; text-decoration: underline; }
+  .contacts .sep { margin: 0 4px; }
+  h2 { font-size: 13pt; font-weight: 400; font-variant: small-caps; margin: 8px 0 4px;
+       border-bottom: 0.6px solid #000; padding-bottom: 0; }
+  .list { padding-left: 0.15in; }
+  .entry { margin-bottom: 3px; break-inside: avoid; }
+  .row { display: flex; justify-content: space-between; gap: 12px; width: 97%; }
   .row .l { flex: 1; } .row .r { white-space: nowrap; }
-  .head .l { font-weight: 700; } .tech { font-weight: 400; font-style: italic; font-size: 9.5pt; }
-  .sub { font-style: italic; }
-  ul { margin: 1px 0 0; padding-left: 1.3em; }
+  .head .l b { font-weight: 700; }
+  .sub { font-style: italic; font-size: 10pt; }
+  .proj { font-size: 10pt; }
+  ul { margin: 2px 0 4px; padding-left: 1.4em; font-size: 10pt; }
   li { margin: 0 0 1px; }
-  .skills p { margin: 0 0 1px; }
+  .skills { font-size: 10pt; padding-left: 0.15in; }
+  .skills p { margin: 0; }
 </style>
 </head>
 <body>
@@ -38,25 +42,28 @@
 <h2>{{ section.title }}</h2>
 {% if section.kind == "skills" %}
 <div class="skills">
-{% for g in section.groups %}<p><b>{{ g.label }}:</b> {{ g["items"] | join(", ") }}</p>
+{% for g in section.groups %}<p><b>{{ g.label }}</b>: {{ g["items"] | join(", ") }}</p>
 {% endfor %}
 </div>
 {% else %}
+<div class="list">
 {% for e in section.entries %}
 <div class="entry">
   {% if e.tech %}
-  <div class="row head"><span class="l">{{ e.heading }} <span class="tech">| {{ e.tech }}</span></span><span class="r">{{ (e.dates or "") | dash }}</span></div>
+  <div class="row proj"><span class="l"><b>{{ e.heading }}</b> | <i>{{ e.tech }}</i></span><span class="r">{{ (e.dates or "") | dash }}</span></div>
+  {% elif section.id == "education" or not e.subheading %}
+  <div class="row head"><span class="l"><b>{{ e.heading }}</b></span><span class="r">{{ e.location or "" }}</span></div>
+  {% if e.subheading %}<div class="row sub"><span class="l">{{ e.subheading }}</span><span class="r">{{ (e.dates or "") | dash }}</span></div>{% endif %}
   {% else %}
-  <div class="row head"><span class="l">{{ e.heading }}</span><span class="r">{{ e.location or "" }}</span></div>
-  {% endif %}
-  {% if e.subheading %}
-  <div class="row sub"><span class="l">{{ e.subheading }}</span><span class="r">{{ (e.dates or "") | dash }}</span></div>
+  <div class="row head"><span class="l"><b>{{ e.subheading }}</b></span><span class="r">{{ (e.dates or "") | dash }}</span></div>
+  <div class="row sub"><span class="l">{{ e.heading }}</span><span class="r">{{ e.location or "" }}</span></div>
   {% endif %}
   {% if e.bullets %}
   <ul>{% for b in e.bullets %}<li>{{ b.text | bold }}</li>{% endfor %}</ul>
   {% endif %}
 </div>
 {% endfor %}
+</div>
 {% endif %}
 {% endfor %}
 </body>
