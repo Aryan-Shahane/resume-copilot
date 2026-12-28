@@ -1,0 +1,13 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+out/
+# LaTeX build files
+*.aux
+*.log
+*.out
+*.synctex.gz
+# Real applications contain personal data; remove this line if the repo stays private and you want history
+applications/
