@@ -22,7 +22,7 @@ flowchart LR
 ```
 
 1. **Your history is the source of truth.** `history.yaml` lists every job, research position, project and degree. Each one holds the individual facts you can defend: the claim, technologies, exact metrics, optional longer `details`, an optional approved `bullet` wording, and where the proof lives. Only facts marked `verified` are ever used.
-2. **A layout, not a fixed resume.** `preferences.yaml` defines the sections, which kinds of entries go in each, and the limits (for example 3 experiences with 3 bullets each, 2 projects, 1 page). Education can be marked as always included.
+2. **A layout, not a fixed resume.** `preferences.yaml` defines the sections, which kinds of entries go in each, and the limits (for example 3 experiences with 3 bullets each, 2 projects, 1 page). Education can be marked as always included. Entries with a kind no section accepts (such as `archive`) stay in your history but never appear on a resume.
 3. **The writer composes.** For each posting it lists the requirements and any gaps, chooses and orders the most relevant entries, explains each choice, and writes bullets that cite the facts they're based on. It reuses your approved wording where that fits.
 4. **Code checks the claims, not another model.** A bullet is dropped if it:
    - cites a missing or unverified fact,
