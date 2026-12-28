@@ -1,0 +1,167 @@
+# Everything you've done: the overview the writer picks from for each job.
+# SAMPLE DATA for a fictional person. Put your real history in data.local/history.yaml
+# (git-ignored) so it never reaches the public repo.
+#
+# Each entry is a job, research position, project, degree... Its facts are the
+# individual claims you can defend. Only `status: verified` facts are ever used.
+#   claim     plain statement of what you did
+#   tech      technologies actually used
+#   metrics   exact numbers you can back up (bullets may only use numbers found in the cited facts)
+#   details   optional longer context the writer may draw on
+#   bullet    optional approved wording, reused when it fits
+#   evidence  where the proof lives (never sent to a model)
+# `kind` must match a section's `kinds` in preferences.yaml.
+
+profile:
+  name: Jordan Example
+  contacts:
+    - text: (555) 010-0000
+    - text: jordan@example.com
+      url: mailto:jordan@example.com
+    - text: github.com/jordan-example
+      url: https://github.com/jordan-example
+    - text: linkedin.com/in/jordan-example
+      url: https://linkedin.com/in/jordan-example
+
+entries:
+  - id: state-university
+    kind: education
+    heading: State University
+    subheading: B.S. Computer Science, Minor in Mathematics
+    location: Springfield, IL
+    dates: Expected May 2027
+    facts:
+      - id: edu-gpa
+        claim: GPA 3.8 with coursework in Distributed Systems, Databases, Machine Learning, Operating Systems.
+        metrics: ["GPA 3.8"]
+        bullet: "GPA 3.8. Coursework: Distributed Systems, Databases, Machine Learning, Operating Systems"
+        status: verified
+
+  - id: northwind
+    kind: experience
+    heading: Northwind Analytics
+    subheading: Software Engineering Intern
+    location: Chicago, IL
+    dates: Jun 2025 -- Aug 2025
+    facts:
+      - id: northwind-ingest
+        claim: Built a Kafka consumer service in Python that ingests clickstream events into PostgreSQL, replacing a nightly batch job.
+        tech: [Python, Kafka, PostgreSQL, Docker]
+        metrics: ["2M events/day", "data freshness from 24 hours to under 5 minutes"]
+        details: Owned the service end to end, from design doc to on-call handoff. Batched inserts with COPY and partitioned the events table by day.
+        bullet: Built a Python Kafka consumer ingesting **2M events/day** into PostgreSQL, cutting data freshness from 24 hours to under 5 minutes
+        evidence: Design doc + Grafana dashboard screenshot
+        status: verified
+        tags: [data-engineering, backend, streaming]
+      - id: northwind-quality
+        claim: Added schema validation and dead-letter handling to the ingestion pipeline and wrote data-quality alerts.
+        tech: [Python, Kafka, Great Expectations]
+        metrics: ["malformed-event incidents down 80%"]
+        evidence: Incident tracker export, manager's review notes
+        status: verified
+        tags: [data-engineering, data-quality, reliability]
+      - id: northwind-api
+        claim: Built REST endpoints in FastAPI exposing aggregated metrics to the internal dashboard, with pytest coverage.
+        tech: [FastAPI, Python, pytest, SQL]
+        metrics: ["12 endpoints", "92% test coverage"]
+        evidence: Merged PRs list
+        status: verified
+        tags: [backend, api, testing]
+
+  - id: vision-lab
+    kind: research
+    heading: University Vision Lab
+    subheading: Undergraduate Researcher
+    location: Springfield, IL
+    dates: Sep 2024 -- Present
+    facts:
+      - id: lab-inference
+        claim: Optimized PyTorch inference for a medical image segmentation model by exporting to ONNX and using TensorRT with FP16.
+        tech: [PyTorch, ONNX, TensorRT, CUDA]
+        metrics: ["3.1x lower inference latency"]
+        evidence: Lab benchmark notebook, advisor email
+        status: verified
+        tags: [ml-engineering, inference, research]
+      - id: lab-eval
+        claim: Built an experiment-tracking and evaluation harness for segmentation models used by the lab.
+        tech: [Python, PyTorch, Weights & Biases]
+        metrics: ["used by 5 lab members"]
+        evidence: Lab repo README
+        status: verified
+        tags: [ml-engineering, experimentation, research]
+
+  - id: cs-ta
+    kind: experience
+    heading: State University, Department of Computer Science
+    subheading: Teaching Assistant, Data Structures
+    location: Springfield, IL
+    dates: Jan 2025 -- May 2025
+    facts:
+      - id: ta-sections
+        claim: Led weekly lab sections and office hours for a data structures course in Java.
+        tech: [Java]
+        metrics: ["2 lab sections of 30 students"]
+        status: verified
+        tags: [teaching, communication]
+      - id: ta-autograder
+        claim: Wrote autograder test suites for programming assignments.
+        tech: [Java, JUnit]
+        metrics: ["4 assignments"]
+        status: verified
+        tags: [testing]
+
+  - id: reviewbot
+    kind: project
+    heading: ReviewBot
+    tech: Python, LLM APIs, MCP, GitHub Actions
+    dates: Jan 2026 -- Mar 2026
+    facts:
+      - id: reviewbot-agent
+        claim: Built an LLM code-review agent that calls static-analysis tools over MCP and requires human approval before posting comments.
+        tech: [Python, LLM APIs, MCP, GitHub Actions]
+        metrics: ["evaluated on 150 historical pull requests"]
+        evidence: GitHub repo + eval report
+        status: verified
+        tags: [agentic-ai, llm, evaluation, guardrails]
+
+  - id: citybikes
+    kind: project
+    heading: CityBikes ETL
+    tech: PySpark, Airflow, SQL, Parquet
+    dates: Oct 2025 -- Dec 2025
+    facts:
+      - id: citybikes-etl
+        claim: Built a Spark ETL pipeline on public bike-share data orchestrated with Airflow, with data-quality checks.
+        tech: [PySpark, Airflow, SQL, Parquet]
+        metrics: ["40M rows processed"]
+        evidence: GitHub repo
+        status: verified
+        tags: [data-engineering, spark, orchestration]
+
+  - id: studyspot
+    kind: project
+    heading: StudySpot
+    tech: TypeScript, React, Node.js, PostgreSQL
+    dates: Feb 2025 -- Apr 2025
+    facts:
+      - id: studyspot-app
+        claim: Built a web app showing live study-room availability on campus, with a React frontend and a Node.js API.
+        tech: [TypeScript, React, Node.js, PostgreSQL]
+        metrics: ["300 weekly users"]
+        evidence: Analytics dashboard
+        status: verified
+        tags: [full-stack, web]
+
+skills:
+  - id: skill-cpp
+    claim: Used C++ for operating systems coursework (shell, memory allocator).
+    tech: [C++]
+    status: verified
+  - id: skill-git
+    claim: Daily use of Git and GitHub for all projects and internships.
+    tech: [Git]
+    status: verified
+  - id: skill-kubernetes
+    claim: Deployed a personal project to Kubernetes (minikube) once, following a tutorial.
+    tech: [Kubernetes]
+    status: unverified       # example: not strong enough to claim yet

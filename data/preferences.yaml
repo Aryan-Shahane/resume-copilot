@@ -1,10 +1,33 @@
-# Writing rules sent to the writer on every run. Edit freely.
-max_pages: 1
-max_bullet_chars: 200
+# Layout and writing rules for every tailored resume. Edit freely.
+
+layout:
+  max_pages: 1
+  max_bullet_chars: 200
+  sections:                  # rendered in this order
+    - id: education
+      title: Education
+      kinds: [education]
+      include_all: true      # always shown
+      max_bullets: 1
+    - id: experience
+      title: Experience
+      kinds: [experience, research]
+      max_entries: 3
+      max_bullets: 3
+    - id: projects
+      title: Projects
+      kinds: [project]
+      max_entries: 2
+      max_bullets: 2
+    - id: skills
+      title: Technical Skills
+      kind: skills
+      max_groups: 3
+
 rules:
   - Start each bullet with a strong past-tense verb; no first person.
   - Lead with the outcome or scale when a verified metric exists.
   - Plain, specific language. Avoid buzzwords like "leveraged", "spearheaded", "synergy".
   - Mirror the job's terminology only where my verified experience genuinely matches it.
-  - Prefer reordering and selecting existing approved bullets over writing new ones.
-  - Keep the same sections and section order as the baseline.
+  - When a fact has an approved `bullet`, reuse it unless a small change clearly improves relevance.
+  - Choose experiences by relevance to the job's requirements, not by company prestige.
