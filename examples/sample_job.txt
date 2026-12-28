@@ -1,0 +1,20 @@
+Data Engineer Intern, Summer 2027 - Lakeview Commerce (Chicago, IL)
+
+About the team
+The Data Platform team builds the pipelines that power analytics and experimentation for millions of shoppers.
+
+What you'll do
+- Build and maintain batch and streaming pipelines using Spark, Kafka and Airflow
+- Write production-quality Python and SQL
+- Improve data quality with validation, monitoring and alerting
+- Partner with analysts to model data for dashboards
+
+Minimum qualifications
+- Pursuing a BS in Computer Science or a related field
+- Experience with Python and SQL
+- Familiarity with distributed data processing (Spark or similar)
+
+Preferred qualifications
+- Experience with Kafka or other streaming systems
+- Experience with dbt or Kubernetes
+- Experience with cloud data warehouses such as Snowflake or BigQuery
