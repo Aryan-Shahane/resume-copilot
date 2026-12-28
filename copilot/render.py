@@ -5,6 +5,7 @@ HTML version, so a PDF can be built on any Windows machine with nothing extra in
 """
 from __future__ import annotations
 
+import logging
 import re
 import os
 import shutil
@@ -18,6 +19,9 @@ import markupsafe
 
 from .models import Resume
 from .store import TEMPLATES
+
+# pypdf warns about Computer Modern font encodings it can't fully parse; text extraction still works.
+logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 _TEX_SPECIALS = {
     "\\": r"\textbackslash{}",
