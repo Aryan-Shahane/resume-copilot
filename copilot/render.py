@@ -1,0 +1,120 @@
+"""Render a Resume into LaTeX, compile it to PDF, and check the result."""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import jinja2
+
+from .models import Resume
+from .store import TEMPLATES
+
+_TEX_SPECIALS = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "{": r"\{",
+    "}": r"\}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+_BOLD = re.compile(r"\*\*(.+?)\*\*")
+
+
+def latex_escape(text: object) -> str:
+    """Escape LaTeX specials so content can never inject commands; then apply **bold**."""
+    escaped = "".join(_TEX_SPECIALS.get(ch, ch) for ch in str(text))
+    return _BOLD.sub(r"\\textbf{\1}", escaped)
+
+
+def latex_url(url: object) -> str:
+    return str(url).replace("\\", "").replace("%", r"\%").replace("#", r"\#")
+
+
+def _env() -> jinja2.Environment:
+    env = jinja2.Environment(
+        loader=jinja2.FileSystemLoader(TEMPLATES),
+        block_start_string="((*", block_end_string="*))",
+        variable_start_string="(((", variable_end_string=")))",
+        comment_start_string="((=", comment_end_string="=))",
+        trim_blocks=True, lstrip_blocks=True,
+        autoescape=False, undefined=jinja2.StrictUndefined,
+    )
+    env.filters["tex"] = latex_escape
+    env.filters["texurl"] = latex_url
+    return env
+
+
+def render_tex(resume: Resume, template: str = "resume.tex.j2") -> str:
+    return _env().get_template(template).render(**resume.model_dump())
+
+
+# ---------------------------------------------------------------- compile
+
+@dataclass
+class CompileResult:
+    tex_path: Path
+    pdf_path: Path | None = None
+    engine: str | None = None
+    pages: int | None = None
+    problems: list[str] = field(default_factory=list)
+    log_tail: str = ""
+
+
+def find_engine() -> list[str] | None:
+    """Prefer Tectonic (self-contained, no shell escape); fall back to pdflatex."""
+    if shutil.which("tectonic"):
+        return ["tectonic", "--keep-logs", "--outdir", "{outdir}", "{tex}"]
+    if shutil.which("pdflatex"):
+        return ["pdflatex", "-no-shell-escape", "-interaction=nonstopmode",
+                "-halt-on-error", "-output-directory", "{outdir}", "{tex}"]
+    return None
+
+
+def compile_pdf(tex_path: Path, max_pages: int | None = 1,
+                expect_text: list[str] | None = None) -> CompileResult:
+    result = CompileResult(tex_path=tex_path)
+    cmd = find_engine()
+    if cmd is None:
+        result.problems.append("No LaTeX engine found (install Tectonic). Wrote .tex only.")
+        return result
+    result.engine = cmd[0]
+    args = [a.format(outdir=str(tex_path.parent), tex=str(tex_path)) for a in cmd]
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=180,
+                              cwd=tex_path.parent)
+    except subprocess.TimeoutExpired:
+        result.problems.append("LaTeX compilation timed out.")
+        return result
+    result.log_tail = (proc.stdout + proc.stderr)[-2000:]
+    pdf = tex_path.with_suffix(".pdf")
+    if proc.returncode != 0 or not pdf.exists():
+        result.problems.append(f"LaTeX compilation failed (exit {proc.returncode}).")
+        return result
+    result.pdf_path = pdf
+    _check_pdf(result, max_pages, expect_text or [])
+    return result
+
+
+def _check_pdf(result: CompileResult, max_pages: int | None, expect_text: list[str]) -> None:
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        result.problems.append("pypdf not installed; skipped page-count and text checks.")
+        return
+    reader = PdfReader(str(result.pdf_path))
+    result.pages = len(reader.pages)
+    if max_pages and result.pages > max_pages:
+        result.problems.append(f"PDF is {result.pages} pages; target is {max_pages}.")
+    # ATS-style check: can the text be pulled back out of the PDF?
+    text = re.sub(r"\s+", " ", " ".join(p.extract_text() or "" for p in reader.pages)).lower()
+    missing = [t for t in expect_text if re.sub(r"\s+", " ", t).lower()[:40] not in text]
+    if missing:
+        result.problems.append(
+            f"{len(missing)} expected phrase(s) not extractable from the PDF, e.g. {missing[0][:60]!r}.")
