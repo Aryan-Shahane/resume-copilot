@@ -1,0 +1,68 @@
+((= Jinja delimiters are changed so they don't collide with LaTeX braces:
+    ((* block *))   ((( variable )))   ((= comment =))
+    Every text value goes through the `tex` filter, which escapes LaTeX specials
+    and turns **bold** into \textbf{}. Restyle freely; keep the loops. =))
+\documentclass[letterpaper,11pt]{article}
+\usepackage{iftex}
+\ifXeTeX
+  \usepackage{fontspec}
+\else
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{lmodern}
+\fi
+\usepackage[margin=0.5in]{geometry}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\raggedright
+
+\titleformat{\section}{\large\scshape\bfseries}{}{0pt}{}[\vspace{-6pt}\rule{\linewidth}{0.4pt}]
+\titlespacing*{\section}{0pt}{8pt}{4pt}
+\setlist[itemize]{leftmargin=1.3em, itemsep=1pt, topsep=1pt, parsep=0pt, partopsep=0pt}
+
+\newcommand{\entryhead}[2]{\textbf{#1}\hfill #2\par}
+\newcommand{\entrysub}[2]{\textit{#1}\hfill\textit{#2}\par}
+
+\begin{document}
+
+\begin{center}
+  {\LARGE\bfseries ((( header.name | tex )))}\\[3pt]
+  \small
+((* for c in header.contacts *))
+  ((* if c.url *))\href{((( c.url | texurl )))}{((( c.text | tex )))}((* else *))((( c.text | tex )))((* endif *))((* if not loop.last *)) $\,\vert\,$ ((* endif *))
+((* endfor *))
+\end{center}
+
+((* for section in sections *))
+\section{((( section.title | tex )))}
+((* if section.kind == "skills" *))
+((* for g in section.groups *))
+\textbf{((( g.label | tex ))):} ((( g["items"] | join(", ") | tex )))\par
+((* endfor *))
+((* else *))
+((* for e in section.entries *))
+((* if e.tech *))
+\entryhead{((( e.heading | tex ))) $\vert$ \textit{\small ((( e.tech | tex )))}}{((( (e.dates or "") | tex )))}
+((* else *))
+\entryhead{((( e.heading | tex )))}{((( (e.location or "") | tex )))}
+((* endif *))
+((* if e.subheading *))
+\entrysub{((( e.subheading | tex )))}{((( (e.dates or "") | tex )))}
+((* endif *))
+((* if e.bullets *))
+\begin{itemize}
+((* for b in e.bullets *))
+  \item ((( b.text | tex )))
+((* endfor *))
+\end{itemize}
+((* endif *))
+((* if not loop.last *))\vspace{3pt}((* endif *))
+
+((* endfor *))
+((* endif *))
+((* endfor *))
+\end{document}
