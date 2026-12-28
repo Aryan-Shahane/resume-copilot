@@ -1,8 +1,9 @@
 ((= Jake's Resume (https://github.com/jakegut/resume, also on Overleaf), by Jake Gutierrez.
     MIT License, Copyright (c) 2018 Jake Gutierrez; based on sb2nov/resume (MIT).
-    Adapted as a Jinja template: delimiters are changed so they don't collide with LaTeX braces
-    ((* block *))   ((( variable )))   ((= comment =)). Every text value goes through the `tex`
-    filter, which escapes LaTeX specials and turns **bold** into \textbf{}. =))
+    Adapted as a Jinja template. Its delimiters are changed so they don't collide with LaTeX
+    braces: double-paren-star for blocks, triple parens for values, double-paren-equals for
+    comments. Every text value goes through the `tex` filter, which escapes LaTeX specials and
+    turns **bold** into \textbf{}. =))
 \documentclass[letterpaper,11pt]{article}
 
 \usepackage{iftex}
@@ -66,10 +67,11 @@
     \end{tabular*}\vspace{-7pt}
 }
 
+% Changed from the original: the left side wraps, so a long tech list can't push the date off the page
 \newcommand{\resumeProjectHeading}[2]{
     \item
-    \begin{tabular*}{0.97\textwidth}{l@{\extracolsep{\fill}}r}
-      \small#1 & #2 \\
+    \begin{tabular*}{0.97\textwidth}[t]{l@{\extracolsep{\fill}}r}
+      \parbox[t]{0.84\textwidth}{\raggedright\small#1} & #2 \\
     \end{tabular*}\vspace{-7pt}
 }
 
