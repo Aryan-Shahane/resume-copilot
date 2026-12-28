@@ -1,6 +1,6 @@
 """Render a Resume into LaTeX and HTML, build a PDF, and check the result.
 
-PDF: a LaTeX engine (Tectonic or pdflatex) if installed; otherwise Microsoft Edge prints the
+PDF: a LaTeX engine (Tectonic or pdflatex) if installed; otherwise Google Chrome (or Edge) prints the
 HTML version, so a PDF can be built on any Windows machine with nothing extra installed.
 """
 from __future__ import annotations
@@ -112,27 +112,47 @@ def find_edge() -> str | None:
     return shutil.which("msedge") or shutil.which("microsoft-edge")
 
 
+def find_chrome() -> str | None:
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
+                 os.environ.get("LOCALAPPDATA")):
+        if base:
+            p = Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            if p.exists():
+                return str(p)
+    return shutil.which("chrome") or shutil.which("google-chrome")
+
+
+def find_printer() -> tuple[str, str] | None:
+    """(path, name) of the browser that prints PDFs: Chrome first, Edge as the fallback."""
+    if (p := find_chrome()):
+        return p, "chrome"
+    if (p := find_edge()):
+        return p, "edge"
+    return None
+
+
 def print_html_to_pdf(html_path: Path, pdf_path: Path, max_pages: int | None = 1,
                       expect_text: list[str] | None = None) -> CompileResult:
-    """Print the HTML resume to PDF with headless Edge (no LaTeX needed)."""
+    """Print the HTML resume to PDF with headless Chrome, or Edge if Chrome isn't installed."""
     result = CompileResult(tex_path=html_path.with_suffix(".tex"))
-    edge = find_edge()
-    if edge is None:
-        result.problems.append("No PDF engine found (install Tectonic or Microsoft Edge). Wrote .tex/.html only.")
+    printer = find_printer()
+    if printer is None:
+        result.problems.append("No PDF engine found (install Google Chrome or Tectonic). Wrote .tex/.html only.")
         return result
-    result.engine = "edge"
+    browser, result.engine = printer
+    label = "Chrome" if result.engine == "chrome" else "Edge"
     pdf_path.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory() as profile:  # own profile: works while Edge is open
-        args = [edge, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
+    with tempfile.TemporaryDirectory() as profile:  # own profile: works while the browser is open
+        args = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
                 f"--user-data-dir={profile}", "--no-pdf-header-footer",
                 f"--print-to-pdf={pdf_path}", html_path.resolve().as_uri()]
         try:
             subprocess.run(args, capture_output=True, timeout=90)
         except subprocess.TimeoutExpired:
-            result.problems.append("Edge timed out printing the PDF.")
+            result.problems.append(f"{label} timed out printing the PDF.")
             return result
     if not pdf_path.exists():
-        result.problems.append("Edge did not produce a PDF.")
+        result.problems.append(f"{label} did not produce a PDF.")
         return result
     result.pdf_path = pdf_path
     _check_pdf(result, max_pages, expect_text or [])
