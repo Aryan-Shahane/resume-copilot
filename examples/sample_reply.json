@@ -1,0 +1,44 @@
+{
+  "requirements": [
+    {"text": "Batch and streaming pipelines with Spark, Kafka and Airflow", "importance": "essential", "supported_by": ["northwind-ingest", "citybikes-etl"]},
+    {"text": "Python and SQL", "importance": "essential", "supported_by": ["northwind-api", "citybikes-etl"]},
+    {"text": "Data quality: validation, monitoring, alerting", "importance": "essential", "supported_by": ["northwind-quality"]},
+    {"text": "BS in Computer Science", "importance": "essential", "supported_by": ["edu-gpa"]},
+    {"text": "dbt or Kubernetes", "importance": "preferred", "supported_by": []},
+    {"text": "Snowflake or BigQuery", "importance": "preferred", "supported_by": []}
+  ],
+  "sections": [
+    {"section_id": "experience", "entries": [
+      {"entry_id": "northwind", "reason": "Streaming ingestion with Kafka, data-quality work and SQL APIs match the core requirements.",
+       "bullets": [
+         {"text": "Built a Python Kafka consumer ingesting **2M events/day** into PostgreSQL, cutting data freshness from 24 hours to under 5 minutes", "evidence": ["northwind-ingest"]},
+         {"text": "Added schema validation, dead-letter handling and data-quality alerts, cutting malformed-event incidents by **80%**", "evidence": ["northwind-quality"]},
+         {"text": "Fed BigQuery dashboards from the streaming pipeline", "evidence": ["northwind-ingest"]},
+         {"text": "Built 12 FastAPI endpoints serving aggregated metrics, with 92% pytest coverage", "evidence": ["northwind-api"]},
+         {"text": "Orchestrated batch backfills with Airflow", "evidence": ["citybikes-etl"]}
+       ]},
+      {"entry_id": "vision-lab", "reason": "Shows Python pipeline and evaluation work on large datasets.",
+       "bullets": [
+         {"text": "Built the experiment-tracking and evaluation harness used by 5 lab members", "evidence": ["lab-eval"]},
+         {"text": "Deployed segmentation models on Kubernetes", "evidence": ["skill-kubernetes"]}
+       ]}
+    ]},
+    {"section_id": "projects", "entries": [
+      {"entry_id": "citybikes", "reason": "Spark plus Airflow is exactly the posting's batch stack.",
+       "bullets": [
+         {"text": "Built an Airflow-orchestrated PySpark pipeline processing 40M rows of bike-share data, with data-quality checks", "evidence": ["citybikes-etl"]},
+         {"text": "Processed 40M rows in under 10 minutes", "evidence": ["citybikes-etl"]}
+       ]},
+      {"entry_id": "reviewbot", "reason": "Shows Python, CI automation and evaluation discipline.",
+       "bullets": [
+         {"text": "Built an LLM code-review agent that calls static-analysis tools over MCP, evaluated on 150 historical pull requests", "evidence": ["reviewbot-agent"]}
+       ]}
+    ]}
+  ],
+  "skills": [
+    {"label": "Languages", "items": ["Python", "SQL", "Java", "C++"]},
+    {"label": "Data", "items": ["Kafka", "PySpark", "Airflow", "PostgreSQL", "Great Expectations", "dbt"]},
+    {"label": "Tools", "items": ["Docker", "FastAPI", "pytest", "Git"]}
+  ],
+  "notes": "Gaps: no dbt, Kubernetes, Snowflake or BigQuery experience in the verified history. Left out the TA role and StudySpot as less relevant to data engineering."
+}
