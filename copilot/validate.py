@@ -9,10 +9,11 @@ Errors drop the bullet (or skill); warnings keep it but flag it for you.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from .models import Fact, History, HistoryEntry, evidence_text
+from .spotlight import copied_phrase
 
 Severity = Literal["error", "warning", "info"]
 
@@ -67,15 +68,17 @@ class EvidenceContext:
     posting_terms: set[str]
     max_chars: int = 200
     gap_text: str = ""            # requirements the writer itself said are unsupported
+    ref_shingles: set = field(default_factory=set)  # Spotlight reference resumes (copy guard)
 
 
 def build_context(history: History, job_text: str, max_chars: int = 200,
-                  gaps: list[str] | None = None) -> EvidenceContext:
+                  gaps: list[str] | None = None, ref_shingles: set | None = None) -> EvidenceContext:
     idx = history.fact_index()
     known = {t for f, _ in idx.values() for t in f.tech}
     known |= {t.strip() for e in history.entries if e.tech for t in e.tech.split(",") if t.strip()}
     return EvidenceContext(facts=idx, known_tech=known, posting_terms=job_terms(job_text),
-                           max_chars=max_chars, gap_text=" ".join(gaps or []))
+                           max_chars=max_chars, gap_text=" ".join(gaps or []),
+                           ref_shingles=ref_shingles or set())
 
 
 def check_evidence(ids: list[str], ctx: EvidenceContext, entry_id: str) -> list[Issue]:
@@ -103,6 +106,10 @@ def check_text(text: str, evidence_ids: list[str], ctx: EvidenceContext) -> list
     missing_nums = sorted(numbers_in(plain) - numbers_in(source))
     if missing_nums:
         issues.append(Issue("error", f"Number(s) not in the cited facts: {', '.join(missing_nums)}."))
+
+    copied = copied_phrase(plain, ctx.ref_shingles, source)
+    if copied:
+        issues.append(Issue("error", f"Copies a reference resume (\"{copied}\"). Write it in your own words."))
 
     flagged: set[str] = set()
     for term in sorted(ctx.known_tech, key=len, reverse=True):
