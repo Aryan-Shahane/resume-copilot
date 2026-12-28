@@ -93,7 +93,18 @@
   .report del { color: var(--bad); }
   .report strong { color: #fff; }
   #busy { position: fixed; inset: 0; background: rgba(0,0,0,.7); display: none; align-items: center; justify-content: center; z-index: 9; }
-  #busy .box { background: #111; border: 1px solid #2a2a2a; padding: 22px 26px; border-radius: 12px; display: flex; gap: 14px; align-items: center; max-width: 440px; font: 17px var(--serif); letter-spacing: -0.3px; }
+  #busy .box { background: #111; border: 1px solid #2a2a2a; padding: 22px 26px; border-radius: 12px; display: flex; flex-direction: column; gap: 14px; max-width: 480px; min-width: 380px; font: 17px var(--serif); letter-spacing: -0.3px; }
+  #busySteps:empty { display: none; }
+  .pg-bar { height: 6px; background: #222; border-radius: 3px; overflow: hidden; margin-bottom: 12px; }
+  .pg-bar span { display: block; height: 100%; background: var(--accent); transition: width .9s ease; }
+  .pg-step { font: 13.5px var(--sans); padding: 3px 0; color: var(--muted); letter-spacing: 0; }
+  .pg-step b { display: inline-block; width: 18px; font-weight: 400; }
+  .pg-step.done { color: var(--ink); } .pg-step.done b { color: var(--accent); }
+  .pg-step.now { color: var(--ink); } .pg-step.now b { color: var(--accent); animation: pulse 1.2s infinite; }
+  .pg-step.skip { text-decoration: line-through; opacity: .6; }
+  .pg-note { font: 12.5px var(--sans); color: var(--warn); margin-top: 8px; letter-spacing: 0; }
+  .pg-time { font: 12.5px var(--sans); color: var(--muted); margin-top: 8px; letter-spacing: 0; }
+  @keyframes pulse { 50% { opacity: .3; } }
   .spin { width: 22px; height: 22px; border: 2px solid #2d3a1f; border-top-color: var(--accent); border-radius: 50%; animation: s 0.8s linear infinite; flex: none; }
   @keyframes s { to { transform: rotate(360deg); } }
   #toast { position: fixed; bottom: 18px; right: 18px; max-width: 520px; padding: 11px 15px; border-radius: 8px; background: #161616; border: 1px solid #333; color: #fff;
@@ -252,6 +263,12 @@
       <p class="small muted">The key is tested before it's saved, and stored in <code>.env</code> in your data folder on this computer only.</p>
     </div>
     <div class="card">
+      <h2>Notifications</h2>
+      <label class="opt" style="padding:8px 12px"><input type="checkbox" id="soundOn"> <span>Chime when a resume is ready
+        <span class="muted">(a lower tone if it fails). If the window isn't in front, its title also flashes until you look.</span></span></label>
+      <div class="row" style="margin-top:10px"><button class="btn" id="soundTest">Play the chime</button></div>
+    </div>
+    <div class="card">
       <h2>About</h2>
       <p>Data folder: <code id="dataDir"></code> <button class="btn" id="setFolder" style="margin-left:6px">Open</button></p>
       <p>PDF engine: <span id="engine"></span></p>
@@ -260,7 +277,7 @@
   </section>
 </main>
 
-<div id="busy"><div class="box"><div class="spin"></div><div id="busyText">Working…</div></div></div>
+<div id="busy"><div class="box"><div class="row" style="gap:14px;align-items:center"><div class="spin"></div><div id="busyText">Working…</div></div><div id="busySteps"></div></div></div>
 <div id="toast"></div>
 
 <script>
@@ -279,9 +296,69 @@ async function api(path, body) {
 }
 function toast(msg, bad) { const t = $("toast"); t.textContent = msg; t.className = bad ? "bad" : ""; t.style.display = "block";
   clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", bad ? 9000 : 3500); }
-async function busy(text, fn) {
-  $("busyText").textContent = text; $("busy").style.display = "flex";
-  try { return await fn(); } catch (e) { toast(e.message, true); } finally { $("busy").style.display = "none"; }
+// ---------- finish alerts: a chime, and the window title changes until you look
+let audio = null;
+document.addEventListener("pointerdown", () => {           // browsers only allow sound after a click
+  if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+  if (audio.state === "suspended") audio.resume();
+}, true);
+function chime(ok = true) {
+  if (!audio || (S && S.sound === false)) return;
+  const notes = ok ? [[784, 0], [1047, 0.16], [1319, 0.32]] : [[392, 0], [311, 0.22]];   // G5 C6 E6 / G4 Eb4
+  for (const [freq, at] of notes) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+    o.type = "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.5);
+  }
+}
+let titleTimer = null;
+function alertDone(message, ok = true) {
+  chime(ok);
+  if (document.hasFocus()) return;
+  const mark = (ok ? "✓ " : "✕ ") + message;
+  let on = true; clearInterval(titleTimer);
+  titleTimer = setInterval(() => { document.title = on ? mark : "Resume Copilot"; on = !on; }, 1000);
+}
+window.addEventListener("focus", () => { clearInterval(titleTimer); document.title = "Resume Copilot"; });
+
+// ---------- live progress: the server reports which stage is running; we poll it
+const fmt = s => s < 60 ? s + "s" : Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s";
+function renderProgress(p, localStart) {
+  const box = $("busySteps");
+  if (!p || !p.stages) {
+    box.innerHTML = `<div class="pg-time">${fmt(Math.round((Date.now() - localStart) / 1000))}</div>`; return;
+  }
+  const n = p.stages.length, skipped = p.skipped || [];
+  const doneCount = p.active ? p.done.length + skipped.filter(k => !p.done.includes(k)).length : n;
+  // bar: finished stages, plus a slow creep within the current one so it never looks frozen
+  const creep = p.active && p.current ? (1 - Math.exp(-(p.stage_elapsed || 0) / 40)) * 0.9 : 0;
+  const pct = Math.min(100, Math.round((doneCount + creep) / n * 100));
+  box.innerHTML = `<div class="pg-bar"><span style="width:${pct}%"></span></div>` +
+    p.stages.map(s => {
+      const st = skipped.includes(s.key) ? "skip" : p.done.includes(s.key) ? "done" : s.key === p.current ? "now" : "todo";
+      const icon = { done: "✓", now: "●", todo: "○", skip: "–" }[st];
+      const t = st === "now" ? ` <span class="muted">${fmt(p.stage_elapsed || 0)}</span>` : "";
+      return `<div class="pg-step ${st}"><b>${icon}</b> ${s.label}${st === "skip" ? " <span class='muted'>(not needed)</span>" : ""}${t}</div>`;
+    }).join("") +
+    (p.note ? `<div class="pg-note">${p.note.replace(/[<>&]/g, "")}</div>` : "") +
+    `<div class="pg-time">Elapsed ${fmt(p.elapsed ?? Math.round((Date.now() - localStart) / 1000))}</div>`;
+}
+
+// `done`: for long jobs, the message to alert with when they finish. `track`: poll live progress.
+async function busy(text, fn, done, track) {
+  $("busyText").textContent = text; $("busy").style.display = "flex"; $("busySteps").innerHTML = "";
+  let poll = null; const t0 = Date.now();
+  if (done) {
+    renderProgress(null, t0);
+    poll = setInterval(async () => {
+      try { const p = track ? await api("progress") : null; renderProgress(p && p.stages ? p : null, t0); } catch {}
+    }, 1000);
+  }
+  try { const r = await fn(); if (done) alertDone(done, true); return r; }
+  catch (e) { toast(e.message, true); if (done) alertDone("Something went wrong", false); }
+  finally { clearInterval(poll); $("busy").style.display = "none"; }
 }
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); }
@@ -325,7 +402,7 @@ function buildResume() {
                                 (S.reviewer ? ", then Gemini reviews it and the writer revises. This takes 2–4 minutes…"
                                  : S.writer === "chatgpt" ? ". This usually takes 1–3 minutes…" : ". This usually takes under a minute…"), async () => {
     const a = await api("tailor", { job, mode: "api" }); $("tJob").value = ""; await refresh(); openApp(a.name, a); toast("Resume built.");
-  });
+  }, "Resume ready", true);
   busy("Preparing the prompt…", async () => {
     const a = await api("tailor", { job, mode: "paste" }); await copy(a.paste_prompt); $("tJob").value = ""; await refresh(); openApp(a.name, a);
     toast("Prompt copied. Paste it into ChatGPT, then paste the reply here.");
@@ -448,7 +525,7 @@ function showLearned(r) {
   rej.innerHTML = r.rejected.length ? "<b>Rejected because they quote a reference:</b><br>" + r.rejected.map(esc).join("<br>") : "";
   $("learnPaste").classList.add("hidden"); toast(`Saved ${r.practices.length} practices.`);
 }
-$("lApi").onclick = () => busy("Studying your references (a minute or two)…", async () => showLearned(await api("learn", { mode: "api" })));
+$("lApi").onclick = () => busy("Studying your references (a minute or two)…", async () => showLearned(await api("learn", { mode: "api" })), "Practices learned");
 $("lPaste").onclick = () => busy("Preparing…", async () => {
   const r = await api("learn", { mode: "paste" }); await copy(r.paste_prompt); $("learnPaste").classList.remove("hidden");
 });
@@ -497,6 +574,7 @@ document.querySelectorAll('input[name=writer]').forEach(r => r.onchange = () => 
   if (r.value === "chatgpt") checkCodex();
 }));
 function renderSettings() {
+  $("soundOn").checked = S.sound !== false;
   $("gemState").textContent = S.has_gemini ? "(saved)" : "(none)";
   $("gOn").checked = S.reviewer; $("gOn").disabled = !S.has_gemini;
   document.querySelectorAll('input[name=writer]').forEach(r => r.checked = r.value === S.writer);
@@ -505,6 +583,8 @@ function renderSettings() {
   $("dataDir").textContent = S.data;
   $("engine").textContent = S.pdf_engine ? S.pdf_engine : "none found: resumes are saved as .tex and .html only";
 }
+$("soundOn").onchange = () => busy("Saving…", async () => render(await api("settings", { sound: $("soundOn").checked })));
+$("soundTest").onclick = () => setTimeout(() => chime(true), 50);
 $("gSave").onclick = () => {
   if (!$("gKey").value.trim()) return toast("Paste a key first.");
   busy("Testing the key with Gemini…", async () => {

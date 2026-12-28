@@ -28,7 +28,7 @@ import yaml
 from . import service, spotlight, store
 from .models import History, Layout, Resume
 from .render import find_edge, find_engine, find_printer
-from . import reviewer
+from . import progress, reviewer
 from .writer import WriterError, codex_status, default_model, has_api_key, writer_mode
 
 UI = store.BUNDLE / "copilot" / "ui.html" if (store.BUNDLE / "copilot" / "ui.html").exists() \
@@ -64,6 +64,7 @@ def _state() -> dict:
         "pdf_engine": "LaTeX" if find_engine() else
                       ({"chrome": "Google Chrome", "edge": "Microsoft Edge"}[find_printer()[1]] if find_printer() else None),
         "has_gemini": reviewer.has_gemini_key(),
+        "sound": os.environ.get("COPILOT_SOUND", "on") != "off",
         "reviewer": reviewer.reviewer_on(),
         "reviewer_model": reviewer.reviewer_model(),
         "references": [{"name": n, "bullets": len(spotlight.bullets_of(t)), "chars": len(t)}
@@ -141,9 +142,20 @@ def handle(method: str, path: str, body: dict) -> object:
         except FileExistsError as e:
             raise ApiError(f"{e} Tick 'replace existing' to overwrite it.", 409)
         if body.get("mode") == "api":
-            output, writer = service.run_writer(draft, body.get("model") or None)
-            service.finish(draft.app_dir, output, writer)
+            who = "ChatGPT" if writer_mode() == "chatgpt" else "The writer"
+            stages = [("write", f"{who} writes a draft")]
+            if reviewer.reviewer_on():
+                stages += [("review", "Gemini reviews it"), ("revise", f"{who} revises")]
+            stages += [("check", "Checking every bullet against your facts"), ("pdf", "Printing the PDF")]
+            progress.start(stages)
+            try:
+                output, writer = service.run_writer(draft, body.get("model") or None)
+                service.finish(draft.app_dir, output, writer)
+            finally:
+                progress.finish()
         return _application(draft.app_dir.name)
+    if route == ("GET", "progress"):
+        return progress.snapshot()
     if route == ("POST", "reply"):
         d = service.app_path(body["app"])
         service.finish(d, service.parse_reply(body.get("reply", "")), {"mode": "paste"})
@@ -242,6 +254,8 @@ def handle(method: str, path: str, body: dict) -> object:
                 store.save_env_value("COPILOT_REVIEWER", "gemini")   # a new key turns the review on
             else:
                 store.save_env_value("GEMINI_API_KEY", "")
+        if "sound" in body:
+            store.save_env_value("COPILOT_SOUND", "on" if body["sound"] else "off")
         if "reviewer" in body:
             store.save_env_value("COPILOT_REVIEWER", "gemini" if body["reviewer"] else "off")
         return _state()

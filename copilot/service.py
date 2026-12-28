@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
-from . import spotlight, store
+from . import progress, spotlight, store
 from .compose import compose
 from .models import ComposeOutput
 from .prompt import SYSTEM, build_user_prompt
@@ -178,11 +178,18 @@ def run_writer(draft: Draft, model: str | None = None, review: bool | None = Non
     next to the application and folded into changes.md by finish()."""
     from . import reviewer
     from .writer import call
+    progress.stage("write")
     output, writer = call(draft.system, draft.user, model)
     if review if review is not None else reviewer.reviewer_on():
         (draft.app_dir / "first_draft.json").write_text(output.model_dump_json(indent=2), encoding="utf-8")
-        output, record = reviewer.review_and_revise(
-            draft.system, draft.user, output, lambda s, u: call(s, u, model)[0])
+        progress.stage("review")
+
+        def rewrite(s, u):
+            progress.stage("revise")
+            return call(s, u, model)[0]
+        output, record = reviewer.review_and_revise(draft.system, draft.user, output, rewrite)
+        if not record.get("revised"):
+            progress.skip("revise")
         (draft.app_dir / "review.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
         writer["review"] = {k: v for k, v in record.items() if k != "review"}
     return output, writer
@@ -196,11 +203,13 @@ def finish(app_dir: Path, output: ComposeOutput, writer: dict) -> dict:
     layout = store.load_layout()
     (app_dir / "writer_output.json").write_text(output.model_dump_json(indent=2), encoding="utf-8")
 
+    progress.stage("check")
     gaps = [q.text for q in output.requirements if not q.supported_by]
     ctx = build_context(history, job_text, layout.max_bullet_chars, gaps,
                         spotlight.reference_shingles())
     comp = compose(history, layout, output, ctx, resume_id=app_dir.name)
     store.save_resume(comp.resume, app_dir / "resume.yaml")
+    progress.stage("pdf")
     compiled = build_outputs(comp.resume, app_dir, layout.max_pages)
     review_file = app_dir / "review.json"
     review = json.loads(review_file.read_text(encoding="utf-8")) if review_file.exists() else None

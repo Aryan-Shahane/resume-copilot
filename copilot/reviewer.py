@@ -19,6 +19,7 @@ import urllib.request
 
 from pydantic import BaseModel
 
+from . import progress
 from .models import ComposeOutput
 
 API = "https://generativelanguage.googleapis.com/v1beta"
@@ -133,7 +134,10 @@ def _post_with_retry(primary: str, body: dict, key: str) -> dict:
                 if e.code not in BUSY:
                     raise ReviewError(f"Gemini refused the request {last}") from e
                 if m == primary and attempt < len(RETRY_WAITS):
+                    progress.note(f"Gemini is busy; trying again in {RETRY_WAITS[attempt]} seconds…")
                     time.sleep(RETRY_WAITS[attempt])
+                elif m == primary:
+                    progress.note("Gemini is still busy; switching to its lighter model…")
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 raise ReviewError(f"Couldn't reach Gemini: {e}") from e
     raise ReviewError(f"Gemini is busy right now, so the first draft was used {last}")
