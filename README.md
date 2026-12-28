@@ -4,7 +4,7 @@ A personal, evidence-grounded resume builder. You keep one history of everything
 
 It replaces the loop of re-pasting your background into a chat window for every application, then checking by hand that nothing was exaggerated.
 
-> **Status:** command-line MVP. The sample data describes a fictional person, *Jordan Example*.
+> **Status:** working desktop app and CLI. The sample data describes a fictional person, *Jordan Example*.
 
 ## How it works
 
@@ -36,6 +36,20 @@ flowchart LR
 
 All text is escaped before it goes into the LaTeX template, so content can't inject LaTeX commands. Contact details and evidence locations are never sent to a model.
 
+## Desktop app
+
+`python -m copilot` (or the packaged `ResumeCopilot.exe`) opens the app in its own window:
+
+- **New resume:** paste a posting, then generate with the API, or copy the prompt into ChatGPT and paste the reply back.
+- **Applications:** a letter-size preview, the review report, an editor for the wording (then rebuild), the posting, and status tracking.
+- **Spotlight:** reference resumes and the practices learned from them.
+- **History:** edit `history.yaml` and `preferences.yaml`. Saving validates the file and keeps a `.bak.yaml`.
+- **Settings:** API key and model, stored in the data folder's `.env`.
+
+The app is a local web UI shown in a Microsoft Edge app window. Its server listens on `127.0.0.1` only, and every request must carry a random token created at launch. It exits when you close the window. PDFs come from LaTeX when it's installed; otherwise Edge prints the HTML version of the template, so nothing extra needs installing.
+
+Build the exe with PyInstaller (see `launcher.py`). It keeps all data in `Documents\ResumeCopilot`, which the CLI also uses once it exists.
+
 ## Quick start
 
 ```powershell
@@ -45,7 +59,7 @@ pip install -r requirements.txt
 copy .env.example .env      # then add your OPENAI_API_KEY
 ```
 
-For PDFs, install [Tectonic](https://tectonic-typesetting.github.io/), a self-contained LaTeX engine (for example `conda install -c conda-forge tectonic`). Without it you still get the `.tex` file, which you can compile anywhere, such as Overleaf.
+PDFs are built with [Tectonic](https://tectonic-typesetting.github.io/) or pdflatex if either is installed. Otherwise headless Microsoft Edge prints `resume.html`. Every PDF is checked for page count and for text that can be extracted (as ATS software does). The `.tex` file is always written too, for Overleaf.
 
 ```powershell
 python -m copilot check
@@ -54,7 +68,7 @@ python -m copilot tailor examples/sample_job.txt --company "Lakeview Commerce" -
 
 ### Your own data stays private
 
-Copy `data/` to `data.local/` and replace the sample with your real history. `data.local/` is git-ignored and is used automatically whenever it exists (or set `COPILOT_DATA` to any folder). The `applications/` output folder is git-ignored as well.
+Your data lives in one folder, chosen in this order: `$COPILOT_DATA`, then `Documents\ResumeCopilot`, then a git-ignored `data.local/`, then the `data/` sample. That folder holds `history.yaml`, `preferences.yaml`, `references/`, `practices.yaml`, `applications/` and `.env`. None of it is committed.
 
 ### No API key? Use any chat model
 
@@ -80,9 +94,23 @@ Each run creates `applications/<date>-<company>-<title>/`:
 | `prompt.md` | Exactly what the writer saw |
 | `writer_output.json` | The writer's raw structured reply |
 | `resume.yaml` | The resume as composed (edit by hand, then `python -m copilot render`) |
-| `resume.tex` / `resume.pdf` | Rendered output |
+| `resume.tex` / `resume.html` / `resume.pdf` | Rendered output |
 | `changes.md` | The review |
 | `meta.json` | Provenance (history hash, entries sent with relevance scores, model, token usage, result) and application status |
+
+## Spotlight
+
+Add resumes you admire (PDF, DOCX, TXT, MD or TEX):
+
+```powershell
+python -m copilot spotlight add strong1.pdf strong2.docx
+python -m copilot spotlight stats             # bullet length, % with numbers, opening verbs, section order
+python -m copilot spotlight learn             # or --dry-run / --reply, like tailor
+```
+
+A model turns the measurements and texts into general **practices** about form, never content. Any practice that quotes 5 or more words from a reference is rejected. The writer sees only the practices, never the reference resumes. Every generated bullet is also compared against the references: a run of 6 or more words shared with one, and absent from your own cited facts, drops the bullet as copied. Your own old resume can be a reference without blocking your own wording.
+
+## Tracking
 
 Track progress with `python -m copilot status applications/<folder> interview --note "recruiter screen 1/12"`.
 
@@ -97,11 +125,16 @@ copilot/
   writer.py     OpenAI structured-output call (provider is swappable)
   validate.py   deterministic evidence checks
   compose.py    turns the writer's choices into a resume, enforcing checks and limits
-  render.py     Jinja -> LaTeX, compile, page-count and text-extraction checks
+  render.py     Jinja -> LaTeX and HTML; PDF via LaTeX or Edge; page-count and text-extraction checks
   report.py     changes.md
-  cli.py        commands
+  spotlight.py  reference resumes, style measurements, practices, copy guard
+  service.py    the pipeline, shared by the CLI and the app
+  app.py        local server for the desktop app (127.0.0.1, per-launch token)
+  ui.html       the app's interface
+  cli.py        commands (no command opens the app)
 data/           sample history.yaml and preferences.yaml
-templates/      resume.tex.j2
+templates/      resume.tex.j2, resume.html.j2
+launcher.py     entry point for the packaged exe
 examples/       sample job posting and writer reply
 tests/
 ```
@@ -114,5 +147,6 @@ tests/
 - [ ] **Browser extension:** capture a posting from the open tab (on explicit click), then review choices with accept/reject per bullet.
 - [ ] **Independent reviewer:** a Gemini reviewer first identifies the job's requirements on its own, then critiques the composition, followed by one bounded revision. Compare against single-model runs to check the extra cost is worth it.
 - [ ] **Chat refinement** for each application ("swap the TA role for StudySpot", "regenerate this bullet"), and saving liked bullets back to history as approved wording.
-- [ ] **Spotlight:** private reference resumes used for style patterns only; their content is never copied.
+- [x] **Spotlight:** private reference resumes used for style patterns only; their content is never copied.
+- [x] **Desktop app:** one window for tailoring, review, history editing, Spotlight and settings.
 - [ ] **Contacts:** find the right people for each application: recruiters thanked in "I accepted an offer" posts for that team, hiring managers, alumni. Capture only from pages you open yourself (no automated crawling of LinkedIn, which breaks its terms). Rank contacts by team and recency, and draft outreach grounded in your verified facts for you to send yourself. Contact data stays local.

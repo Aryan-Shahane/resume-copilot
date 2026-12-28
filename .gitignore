@@ -12,3 +12,5 @@ out/
 # Personal data: your real history and generated applications never go to GitHub
 data.local/
 applications/
+build/
+*.spec
