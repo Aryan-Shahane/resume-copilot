@@ -7,11 +7,24 @@ from pathlib import Path
 
 import yaml
 
-from .models import FactBase, Resume
+from .models import History, Layout, Resume
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
-BASELINES = DATA / "baselines"
+
+
+def _data_dir() -> Path:
+    """Where history.yaml and preferences.yaml live.
+
+    $COPILOT_DATA wins; otherwise a git-ignored `data.local/` if it exists (your real
+    data); otherwise the committed `data/` sample.
+    """
+    if os.environ.get("COPILOT_DATA"):
+        return Path(os.environ["COPILOT_DATA"]).expanduser().resolve()
+    local = ROOT / "data.local"
+    return local if local.is_dir() else ROOT / "data"
+
+
+DATA = _data_dir()
 APPLICATIONS = ROOT / "applications"
 TEMPLATES = ROOT / "templates"
 
@@ -39,8 +52,8 @@ def write_yaml(path: Path, data: dict) -> None:
         yaml.safe_dump(data, f, sort_keys=False, allow_unicode=True, width=120)
 
 
-def load_facts() -> FactBase:
-    return FactBase.model_validate(read_yaml(DATA / "facts.yaml"))
+def load_history() -> History:
+    return History.model_validate(read_yaml(DATA / "history.yaml"))
 
 
 def load_preferences() -> dict:
@@ -48,19 +61,13 @@ def load_preferences() -> dict:
     return read_yaml(p) if p.exists() else {}
 
 
-def resolve_resume_path(name_or_path: str) -> Path:
-    """Accept a baseline name ('general_swe') or a path to any resume YAML."""
-    p = Path(name_or_path)
-    if p.suffix in (".yaml", ".yml") and p.exists():
-        return p
-    candidate = BASELINES / f"{name_or_path}.yaml"
-    if candidate.exists():
-        return candidate
-    raise FileNotFoundError(f"No baseline named '{name_or_path}' in {BASELINES} and no such file.")
+def load_layout(prefs: dict | None = None) -> Layout:
+    prefs = load_preferences() if prefs is None else prefs
+    return Layout.model_validate(prefs["layout"])
 
 
-def load_resume(name_or_path: str) -> Resume:
-    return Resume.model_validate(read_yaml(resolve_resume_path(name_or_path)))
+def load_resume(path: Path) -> Resume:
+    return Resume.model_validate(read_yaml(path))
 
 
 def save_resume(resume: Resume, path: Path) -> None:

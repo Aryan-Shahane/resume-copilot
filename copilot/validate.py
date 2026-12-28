@@ -1,10 +1,10 @@
 """Deterministic evidence checks. These outrank any model's judgment.
 
-Errors block an edit from being applied; warnings let it through but flag it.
-- error:   cited fact missing or unverified; number not found in the evidence;
-           a known technology the cited facts don't mention; bad target or order.
-           a job-posting term the writer itself listed as an unmet requirement.
-- warning: a job-posting term not found in the evidence (heuristic); bullet too long.
+Errors drop the bullet (or skill); warnings keep it but flag it for you.
+- error:   cited fact missing or unverified; fact from a different experience;
+           number not found in the cited facts; a known technology the cited facts
+           don't mention; a job-posting term the writer itself listed as a gap.
+- warning: another job-posting term not found in the cited facts (heuristic); bullet too long.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from .models import Edit, Fact, Resume
+from .models import Fact, History, HistoryEntry, evidence_text
 
 Severity = Literal["error", "warning", "info"]
 
@@ -34,10 +34,9 @@ def numbers_in(text: str) -> set[str]:
     return {n.replace(",", "").rstrip(".") for n in _NUM.findall(text)}
 
 
-def _has_term(term: str, text: str, case_sensitive: bool = False) -> bool:
+def has_term(term: str, text: str, case_sensitive: bool = False) -> bool:
     pattern = r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9+#])"
-    flags = 0 if case_sensitive else re.IGNORECASE
-    return re.search(pattern, text, flags=flags) is not None
+    return re.search(pattern, text, flags=0 if case_sensitive else re.IGNORECASE) is not None
 
 
 def job_terms(job_text: str) -> set[str]:
@@ -63,80 +62,75 @@ def job_terms(job_text: str) -> set[str]:
 
 @dataclass
 class EvidenceContext:
-    facts: dict[str, Fact]
-    known_tech: set[str]          # every technology named anywhere in the fact base or baseline
+    facts: dict[str, tuple[Fact, HistoryEntry | None]]
+    known_tech: set[str]          # every technology named anywhere in the history
     posting_terms: set[str]
     max_chars: int = 200
     gap_text: str = ""            # requirements the writer itself said are unsupported
 
 
-def build_context(facts: dict[str, Fact], baseline: Resume, job_text: str,
-                  max_chars: int = 200, gaps: list[str] | None = None) -> EvidenceContext:
-    known = {t for f in facts.values() for t in f.tech}
-    known |= {i for s in baseline.sections for g in s.groups for i in g.items}
-    return EvidenceContext(facts=facts, known_tech=known, posting_terms=job_terms(job_text),
+def build_context(history: History, job_text: str, max_chars: int = 200,
+                  gaps: list[str] | None = None) -> EvidenceContext:
+    idx = history.fact_index()
+    known = {t for f, _ in idx.values() for t in f.tech}
+    known |= {t.strip() for e in history.entries if e.tech for t in e.tech.split(",") if t.strip()}
+    return EvidenceContext(facts=idx, known_tech=known, posting_terms=job_terms(job_text),
                            max_chars=max_chars, gap_text=" ".join(gaps or []))
 
 
-def check_evidence_ids(ids: list[str], ctx: EvidenceContext) -> list[Issue]:
+def check_evidence(ids: list[str], ctx: EvidenceContext, entry_id: str) -> list[Issue]:
     issues = []
     if not ids:
         issues.append(Issue("error", "No evidence cited."))
     for fid in ids:
-        fact = ctx.facts.get(fid)
-        if fact is None:
+        if fid not in ctx.facts:
             issues.append(Issue("error", f"Cites unknown fact '{fid}'."))
-        elif fact.status != "verified":
-            issues.append(Issue("error", f"Cites unverified fact '{fid}' -- verify it in facts.yaml first."))
+            continue
+        fact, owner = ctx.facts[fid]
+        if fact.status != "verified":
+            issues.append(Issue("error", f"Cites unverified fact '{fid}' -- verify it in history.yaml first."))
+        if owner is not None and owner.id != entry_id:
+            issues.append(Issue("error", f"Cites '{fid}', which belongs to '{owner.id}', not this entry."))
     return issues
 
 
-def check_text(text: str, evidence_ids: list[str], ctx: EvidenceContext,
-               original: str = "") -> list[Issue]:
-    """Is every number and technology in `text` backed by the cited facts (or the original bullet)?"""
+def check_text(text: str, evidence_ids: list[str], ctx: EvidenceContext) -> list[Issue]:
+    """Is every number and technology in `text` backed by the cited facts?"""
     issues: list[Issue] = []
     plain = text.replace("**", "")
-    source = " ".join(ctx.facts[f].evidence_text() for f in evidence_ids if f in ctx.facts)
-    source += " " + original.replace("**", "")
+    source = " ".join(evidence_text(*ctx.facts[f]) for f in evidence_ids if f in ctx.facts)
 
     missing_nums = sorted(numbers_in(plain) - numbers_in(source))
     if missing_nums:
-        issues.append(Issue("error", f"Number(s) not in the cited evidence: {', '.join(missing_nums)}."))
+        issues.append(Issue("error", f"Number(s) not in the cited facts: {', '.join(missing_nums)}."))
 
     flagged: set[str] = set()
     for term in sorted(ctx.known_tech, key=len, reverse=True):
         # Case-sensitive in the new text so "Go"/"Data" don't match ordinary words.
-        if _has_term(term, plain, case_sensitive=True) and not _has_term(term, source):
+        if has_term(term, plain, case_sensitive=True) and not has_term(term, source):
             flagged.add(term.lower())
             issues.append(Issue("error", f"Mentions '{term}', which the cited facts don't support."))
     for term in sorted(ctx.posting_terms):
         if term.lower() in flagged:
             continue
-        if not (_has_term(term, plain, case_sensitive=True) and not _has_term(term, source)):
+        if not (has_term(term, plain, case_sensitive=True) and not has_term(term, source)):
             continue
-        if _has_term(term, ctx.gap_text):
+        if has_term(term, ctx.gap_text):
             issues.append(Issue("error", f"Uses '{term}', which the writer itself listed as a gap."))
         else:
-            issues.append(Issue("warning", f"Uses job-posting term '{term}' that isn't in the cited evidence -- confirm it's accurate."))
+            issues.append(Issue("warning", f"Uses job-posting term '{term}' that isn't in the cited facts -- confirm it's accurate."))
 
     if len(plain) > ctx.max_chars:
         issues.append(Issue("warning", f"Bullet is {len(plain)} characters (limit {ctx.max_chars})."))
     return issues
 
 
-def check_skills(items: list[str], ctx: EvidenceContext, existing: list[str]) -> list[Issue]:
-    supported = {i.lower() for i in existing}
-    for f in ctx.facts.values():
-        if f.status == "verified":
-            supported |= {t.lower() for t in f.tech}
-    bad = [i for i in items if i.lower() not in supported
-           and not any(_has_term(i, f.claim) for f in ctx.facts.values() if f.status == "verified")]
-    return [Issue("error", f"Skill(s) not backed by any verified fact: {', '.join(bad)}.")] if bad else []
-
-
-def check_edit_shape(edit: Edit) -> list[Issue]:
-    needs = {"rewrite_bullet": "text", "add_bullet": "text", "reorder_entries": "order",
-             "reorder_bullets": "order", "set_skills": "items"}.get(edit.op)
-    if needs and not getattr(edit, needs):
-        return [Issue("error", f"'{edit.op}' needs a non-empty '{needs}'.")]
-    return []
+def skill_supported(item: str, ctx: EvidenceContext) -> bool:
+    for fact, entry in ctx.facts.values():
+        if fact.status != "verified":
+            continue
+        if any(item.lower() == t.lower() for t in fact.tech) or has_term(item, fact.claim):
+            return True
+        if entry and entry.tech and has_term(item, entry.tech):
+            return True
+    return False

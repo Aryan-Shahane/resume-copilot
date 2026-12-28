@@ -1,42 +1,28 @@
-"""Data models: the fact base, baseline resumes, and the writer's structured output."""
+"""Data models: your history, the page layout, the rendered resume, and the writer's output."""
 from __future__ import annotations
 
 from typing import Iterator, Literal
 
 from pydantic import BaseModel
 
+# ---------------------------------------------------------------- history
+# history.yaml is the overview of everything you've done. It is broader than any
+# one resume; the writer picks what's relevant for each job.
 
-# ---------------------------------------------------------------- fact base
 
 class Fact(BaseModel):
-    """One verified (or not-yet-verified) claim about your background."""
+    """One claim you can defend in an interview."""
 
     id: str
-    category: Literal["experience", "project", "education", "skill", "award", "other"]
-    org: str | None = None          # employer, lab, school, or project name
-    role: str | None = None
-    dates: str | None = None
-    claim: str                      # the factual statement, in plain words
+    claim: str
     tech: list[str] = []
-    metrics: list[str] = []         # exact metric strings you can defend
-    evidence: str | None = None     # where the proof lives (doc, repo, email...)
+    metrics: list[str] = []         # exact metric strings; bullets may only use numbers found here
+    details: str | None = None      # longer context the writer may draw on (scope, how, why)
+    bullet: str | None = None       # your approved wording, reused when it fits
+    evidence: str | None = None     # where the proof lives; never sent to a model
     status: Literal["verified", "unverified"] = "unverified"
     tags: list[str] = []
 
-    def evidence_text(self) -> str:
-        """All text a tailored bullet may legitimately draw from."""
-        parts = [self.org or "", self.role or "", self.claim, *self.tech, *self.metrics, *self.tags]
-        return " ".join(parts)
-
-
-class FactBase(BaseModel):
-    facts: list[Fact]
-
-    def by_id(self) -> dict[str, Fact]:
-        return {f.id: f for f in self.facts}
-
-
-# ---------------------------------------------------------------- resumes
 
 class Contact(BaseModel):
     text: str
@@ -47,6 +33,80 @@ class Header(BaseModel):
     name: str
     contacts: list[Contact] = []
 
+
+class HistoryEntry(BaseModel):
+    """A job, research position, project, degree... with the facts that belong to it."""
+
+    id: str
+    kind: str                       # matched against layout section `kinds`
+    heading: str
+    subheading: str | None = None
+    location: str | None = None
+    dates: str | None = None
+    tech: str | None = None         # e.g. a project's "Python, FastAPI, Redis" line
+    facts: list[Fact] = []
+
+    def context(self) -> str:
+        return " ".join(x for x in (self.heading, self.subheading, self.tech) if x)
+
+
+class History(BaseModel):
+    profile: Header
+    entries: list[HistoryEntry]
+    skills: list[Fact] = []         # skills not tied to one entry (coursework, self-taught...)
+
+    def fact_index(self) -> dict[str, tuple[Fact, HistoryEntry | None]]:
+        idx: dict[str, tuple[Fact, HistoryEntry | None]] = {}
+        for e in self.entries:
+            for f in e.facts:
+                idx[f.id] = (f, e)
+        for f in self.skills:
+            idx[f.id] = (f, None)
+        return idx
+
+    def entry(self, entry_id: str) -> HistoryEntry | None:
+        return next((e for e in self.entries if e.id == entry_id), None)
+
+    def all_ids(self) -> list[str]:
+        ids = [e.id for e in self.entries]
+        ids += [f.id for e in self.entries for f in e.facts]
+        ids += [f.id for f in self.skills]
+        return ids
+
+
+def evidence_text(fact: Fact, entry: HistoryEntry | None) -> str:
+    """All text a bullet citing this fact may legitimately draw from."""
+    parts = [fact.claim, fact.details or "", fact.bullet or "", *fact.tech, *fact.metrics, *fact.tags]
+    if entry:
+        parts.append(entry.context())
+    return " ".join(parts)
+
+
+# ---------------------------------------------------------------- layout
+
+class SectionLayout(BaseModel):
+    id: str
+    title: str
+    kind: Literal["entries", "skills"] = "entries"
+    kinds: list[str] = []           # which history entry kinds may go here
+    include_all: bool = False       # e.g. education: every matching entry, always
+    max_entries: int | None = None
+    max_bullets: int = 3
+    max_groups: int = 3             # skills sections
+
+
+class Layout(BaseModel):
+    max_pages: int = 1
+    max_bullet_chars: int = 200
+    sections: list[SectionLayout]
+
+    def section(self, section_id: str) -> SectionLayout | None:
+        return next((s for s in self.sections if s.id == section_id), None)
+
+
+# ---------------------------------------------------------------- rendered resume
+# What the template renders. Tailoring produces one of these per application,
+# saved as resume.yaml so you can hand-edit and re-render it.
 
 class Bullet(BaseModel):
     id: str
@@ -60,7 +120,7 @@ class Entry(BaseModel):
     subheading: str | None = None
     location: str | None = None
     dates: str | None = None
-    tech: str | None = None         # e.g. a project's "Python, FastAPI, Redis" line
+    tech: str | None = None
     bullets: list[Bullet] = []
 
 
@@ -80,59 +140,18 @@ class Section(BaseModel):
 
 class Resume(BaseModel):
     id: str
-    revision: int = 1
-    role_family: str
     header: Header
     sections: list[Section]
 
-    # -- lookups -----------------------------------------------------------
     def iter_bullets(self) -> Iterator[tuple[Section, Entry, Bullet]]:
         for s in self.sections:
             for e in s.entries:
                 for b in e.bullets:
                     yield s, e, b
 
-    def find_bullet(self, bullet_id: str) -> tuple[Entry, Bullet] | None:
-        for _, e, b in self.iter_bullets():
-            if b.id == bullet_id:
-                return e, b
-        return None
-
-    def find_entry(self, entry_id: str) -> Entry | None:
-        for s in self.sections:
-            for e in s.entries:
-                if e.id == entry_id:
-                    return e
-        return None
-
-    def find_section(self, section_id: str) -> Section | None:
-        return next((s for s in self.sections if s.id == section_id), None)
-
-    def find_skill_group(self, group_id: str) -> SkillGroup | None:
-        for s in self.sections:
-            for g in s.groups:
-                if g.id == group_id:
-                    return g
-        return None
-
-    def all_ids(self) -> list[str]:
-        ids: list[str] = []
-        for s in self.sections:
-            ids.append(s.id)
-            ids += [g.id for g in s.groups]
-            for e in s.entries:
-                ids.append(e.id)
-                ids += [b.id for b in e.bullets]
-        return ids
-
-    def for_model(self) -> dict:
-        """The resume without the header, so contact details never reach a model."""
-        return self.model_dump(exclude={"header"}, exclude_none=True)
-
 
 # ---------------------------------------------------------------- writer output
-# Strict structured-output schemas need every field present, so optional values
-# are nullable rather than defaulted.
+# Strict structured-output schemas need every field present and no defaults.
 
 class Requirement(BaseModel):
     text: str
@@ -140,27 +159,29 @@ class Requirement(BaseModel):
     supported_by: list[str]         # fact ids; empty means a gap you don't cover
 
 
-EditOp = Literal[
-    "rewrite_bullet",    # target: bullet id      uses: text
-    "add_bullet",        # target: entry id       uses: text (appended to the entry)
-    "remove_bullet",     # target: bullet id
-    "reorder_entries",   # target: section id     uses: order (entry ids)
-    "reorder_bullets",   # target: entry id       uses: order (bullet ids)
-    "set_skills",        # target: skill group id uses: items
-]
+class BulletOut(BaseModel):
+    text: str
+    evidence: list[str]             # fact ids, all from this entry
 
 
-class Edit(BaseModel):
-    op: EditOp
-    target_id: str
-    text: str | None
-    order: list[str] | None
-    items: list[str] | None
-    evidence: list[str]
-    reason: str
+class EntryOut(BaseModel):
+    entry_id: str
+    reason: str                     # why this experience was chosen for this job
+    bullets: list[BulletOut]
 
 
-class WriterOutput(BaseModel):
+class SectionOut(BaseModel):
+    section_id: str
+    entries: list[EntryOut]         # in display order
+
+
+class SkillGroupOut(BaseModel):
+    label: str
+    items: list[str]
+
+
+class ComposeOutput(BaseModel):
     requirements: list[Requirement]
-    edits: list[Edit]
+    sections: list[SectionOut]
+    skills: list[SkillGroupOut]
     notes: str
