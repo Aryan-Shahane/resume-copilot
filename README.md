@@ -45,8 +45,9 @@ All text is escaped before it goes into the LaTeX template, so content can't inj
 - **Spotlight:** reference resumes and the practices learned from them.
 - **History:** edit `history.yaml` and `preferences.yaml`. Saving validates the file and keeps a `.bak.yaml`.
 - **Settings:** who writes. **ChatGPT (your account)** runs OpenAI's Codex CLI (`npm install -g @openai/codex`, then `codex login`), so the resume comes from your ChatGPT plan with no API key. It uses `codex exec` with a strict `--output-schema`, in a read-only sandbox in an empty folder, with `--ephemeral`. **OpenAI API key** is billed per token. **Copy and paste** works with any chat model. Every bullet goes through the same checks whichever one writes.
+- **Gemini review (optional):** paste a Gemini API key from Google AI Studio into Settings (it's tested before it's saved). Gemini then reads the posting on its own, lists requirements the draft's table left out, names stronger facts that went unused, and critiques weak bullets. The writer revises once with that critique, and the evidence checks run again on the revision. The critique appears at the top of the review report. If Gemini fails (quota, network), the first draft is used and the report says so. Code: `copilot/reviewer.py`.
 
-The app is a local web UI shown in a Microsoft Edge app window. Its server listens on `127.0.0.1` only, and every request must carry a random token created at launch. It exits when you close the window. PDFs come from LaTeX when it's installed; otherwise Edge prints the HTML version of the template, so nothing extra needs installing.
+The app is a local web UI shown in a Microsoft Edge app window. Its server listens on `127.0.0.1` only, and every request must carry a random token created at launch. It exits when you close the window. PDFs come from LaTeX when it's installed; otherwise Google Chrome (or Edge, if Chrome isn't installed) prints the HTML version of the template, so nothing extra needs installing.
 
 Build the exe with PyInstaller (see `launcher.py`). It keeps all data in `Documents\ResumeCopilot`, which the CLI also uses once it exists.
 
@@ -59,7 +60,7 @@ pip install -r requirements.txt
 copy .env.example .env      # then add your OPENAI_API_KEY
 ```
 
-PDFs are built with [Tectonic](https://tectonic-typesetting.github.io/) or pdflatex if either is installed. Otherwise headless Microsoft Edge prints `resume.html`. Every PDF is checked for page count and for text that can be extracted (as ATS software does). The `.tex` file is always written too, for Overleaf.
+PDFs are built with [Tectonic](https://tectonic-typesetting.github.io/) or pdflatex if either is installed. Otherwise headless Google Chrome prints `resume.html`, with Microsoft Edge as the fallback. Every PDF is checked for page count and for text that can be extracted (as ATS software does). The `.tex` file is always written too, for Overleaf.
 
 ```powershell
 python -m copilot check
@@ -125,7 +126,7 @@ copilot/
   writer.py     OpenAI structured-output call (provider is swappable)
   validate.py   deterministic evidence checks
   compose.py    turns the writer's choices into a resume, enforcing checks and limits
-  render.py     Jinja -> LaTeX and HTML; PDF via LaTeX or Edge; page-count and text-extraction checks
+  render.py     Jinja -> LaTeX and HTML; PDF via LaTeX, Chrome or Edge; page-count and text-extraction checks
   report.py     changes.md
   spotlight.py  reference resumes, style measurements, practices, copy guard
   service.py    the pipeline, shared by the CLI and the app
@@ -145,7 +146,7 @@ tests/
 - [x] **Single-model composition.** Ranking, entry selection, evidence validation, review report, provenance.
 - [ ] **Import:** turn existing resumes and notes into draft history entries for you to verify.
 - [ ] **Browser extension:** capture a posting from the open tab (on explicit click), then review choices with accept/reject per bullet.
-- [ ] **Independent reviewer:** a Gemini reviewer first identifies the job's requirements on its own, then critiques the composition, followed by one bounded revision. Compare against single-model runs to check the extra cost is worth it.
+- [x] **Independent reviewer:** a Gemini reviewer first identifies the job's requirements on its own, then critiques the composition, followed by one bounded revision. Compare against single-model runs to check the extra cost is worth it.
 - [ ] **Chat refinement** for each application ("swap the TA role for StudySpot", "regenerate this bullet"), and saving liked bullets back to history as approved wording.
 - [x] **Spotlight:** private reference resumes used for style patterns only; their content is never copied.
 - [x] **Desktop app:** one window for tailoring, review, history editing, Spotlight and settings.
