@@ -237,3 +237,61 @@ def test_chatgpt_writer_runs_codex_and_checks_the_reply(data, tmp_path, monkeypa
     assert writer["mode"] == "chatgpt"
     result = service.finish(draft.app_dir, output, writer)
     assert result["bullets_dropped"] == 4                 # same checks as any other writer
+
+
+# ---------------------------------------------------------------- Gemini reviewer
+
+def _fake_writer_and_gemini(monkeypatch, review: dict | Exception):
+    from copilot import models, reviewer, writer
+    first = models.ComposeOutput.model_validate_json((ROOT / "examples" / "sample_reply.json").read_text(encoding="utf-8"))
+    calls = []
+
+    def fake_call(system, user, model=None, schema=None):
+        calls.append(user)
+        return first, {"mode": "openai", "model": "fake"}
+    def fake_gemini(system, user, schema=None, model=None):
+        assert "<draft>" in user and "<writer_brief>" in user
+        if isinstance(review, Exception):
+            raise review
+        return reviewer.ReviewOut.model_validate(review)
+    monkeypatch.setattr(writer, "call", fake_call)
+    monkeypatch.setattr(reviewer, "call_gemini", fake_gemini)
+    return calls
+
+
+REVIEW = {"requirements": ["SQL"], "missed_requirements": ["Team communication"], "unshown_strengths": [],
+          "issues": [{"where": "a bullet", "problem": "vague", "suggestion": "lead with the result"}],
+          "verdict": "Solid but generic."}
+
+
+def test_gemini_review_revises_once_and_reports(data, monkeypatch):
+    calls = _fake_writer_and_gemini(monkeypatch, REVIEW)
+    job = (ROOT / "examples" / "sample_job.txt").read_text(encoding="utf-8")
+    draft = service.new_application(job, "Lakeview", "Data Intern")
+    output, writer = service.run_writer(draft, review=True)
+    assert len(calls) == 2 and "independent reviewer's critique" in calls[1]   # one revision
+    assert writer["review"]["revised"] is True
+    service.finish(draft.app_dir, output, writer)
+    report = (draft.app_dir / "changes.md").read_text(encoding="utf-8")
+    assert "## Gemini review" in report and "Solid but generic." in report
+    assert report.index("## Gemini review") < report.index("## Requirements")
+
+
+def test_gemini_failure_never_blocks_the_resume(data, monkeypatch):
+    from copilot.reviewer import ReviewError
+    calls = _fake_writer_and_gemini(monkeypatch, ReviewError("quota exceeded"))
+    job = (ROOT / "examples" / "sample_job.txt").read_text(encoding="utf-8")
+    draft = service.new_application(job, "Lakeview", "Data Intern")
+    output, writer = service.run_writer(draft, review=True)
+    assert len(calls) == 1 and "quota exceeded" in writer["review"]["error"]
+    result = service.finish(draft.app_dir, output, writer)
+    assert result["bullets_kept"] > 0
+    assert "review didn't run" in (draft.app_dir / "changes.md").read_text(encoding="utf-8")
+
+
+def test_gemini_key_is_tested_before_saving(data, monkeypatch):
+    from copilot import app, reviewer
+    monkeypatch.setattr(reviewer, "test_key", lambda k: "API key not valid")
+    with pytest.raises(app.ApiError):
+        app.handle("POST", "settings", {"gemini_key": "not-a-real-key"})
+    assert not reviewer.has_gemini_key()
