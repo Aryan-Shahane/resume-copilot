@@ -47,6 +47,61 @@ def check() -> dict:
     }
 
 
+# ---------------------------------------------------------------- postings
+
+# Lines that job boards add around a posting: match scores, networking upsells, other
+# people's names. Dropped so they don't distract the writer or get sent to a model.
+_NOISE = re.compile(
+    r"^(\d{1,3}%|strong match|good match|fair match|experience level|skill|education match|"
+    r"growth opportunities|h1b sponsor.*|insider connection.*|find any email|beyond your network|"
+    r"from your previous company|from your school|previously@.*|@.*|.* & \d+ connections?|"
+    r"\d+ email credits?.*|discover valuable connections.*|get \dx more responses.*|"
+    r"represents the skills you have|find out how your skills align.*|apply now|easy apply|"
+    r"save|share|report( this)? job|show (more|less)|see more|[a-z])$", re.IGNORECASE)
+_COMPANY = [
+    re.compile(r"^([A-Z][\w&.'-]*(?: [A-Z][\w&.'-]*){0,3}) (?:is|are) (?:hiring|looking|seeking)\b", re.M),
+    re.compile(r"\bAbout ([A-Z][\w&.'-]*(?: [A-Z][\w&.'-]*){0,3})\s*$", re.M),
+    re.compile(r"\b(?:[Aa]t|[Jj]oin) ([A-Z][\w&.'-]*(?: [A-Z][\w&.'-]*){0,2})(?: is| as|,|\.)"),
+]
+
+
+def clean_posting(text: str) -> str:
+    lines, blank = [], False
+    for raw in text.replace("\r\n", "\n").split("\n"):
+        line = raw.strip()
+        if not line:
+            if lines and not blank:
+                lines.append("")
+            blank = True
+            continue
+        if _NOISE.match(line):
+            continue
+        lines.append(line)
+        blank = False
+    return "\n".join(lines).strip() + "\n"
+
+
+def guess_company_title(text: str) -> tuple[str | None, str | None]:
+    """Best guess at company and role from a pasted posting (used for the folder name)."""
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    title = re.split(r",\s*(?=[A-Z][a-z]+,\s*[A-Z]{2}\b)|\s+[-|@]\s+|\s+at\s+", first)[0].strip(" ,")
+    if len(title) > 50 and "," in title:            # "Role, Team" -> "Role"
+        title = title.split(",")[0].strip()
+    if len(title) > 70:
+        title = title[:70].rsplit(" ", 1)[0]
+    title = title or None
+    company = None
+    for pat in _COMPANY:
+        m = pat.search(text)
+        if m and m.group(1).lower() not in {"we", "you", "the team", "this role", "our"}:
+            company = m.group(1).strip()
+            break
+    if company is None:                              # "Role - Company" / "Role at Company"
+        m = re.search(r"(?:\s[-|@]\s|\sat\s)([A-Z][\w&.' -]{1,40})$", first)
+        company = m.group(1).strip() if m else None
+    return company, title
+
+
 # ---------------------------------------------------------------- tailoring
 
 @dataclass
@@ -60,17 +115,26 @@ def new_application(job_text: str, company: str | None = None, title: str | None
                     url: str | None = None, label: str | None = None, force: bool = False) -> Draft:
     """Select history, write the prompt and metadata. No model call yet."""
     if not job_text.strip():
-        raise ValueError("The job posting is empty.")
+        raise ValueError("Paste a job posting first.")
+    raw_text, job_text = job_text, clean_posting(job_text)
+    if not (company or title):
+        company, title = guess_company_title(job_text)
+    if not url:
+        m = re.search(r"https?://\S+", raw_text)
+        url = m.group(0).rstrip(").,") if m else None
     history = store.load_history()
     prefs = store.load_preferences()
     layout = store.load_layout(prefs)
 
     label = " ".join(x for x in (company, title) if x) or label or "job"
-    app_dir = store.APPLICATIONS / f"{date.today():%Y-%m-%d}-{slug(label)}"
-    if app_dir.exists() and not force:
-        raise FileExistsError(f"{app_dir.name} already exists.")
+    base = store.APPLICATIONS / f"{date.today():%Y-%m-%d}-{slug(label)}"
+    app_dir, n = base, 2
+    while app_dir.exists() and not force:          # same job twice: keep both
+        app_dir, n = base.with_name(f"{base.name}-{n}"), n + 1
     app_dir.mkdir(parents=True, exist_ok=True)
     (app_dir / "job.txt").write_text(job_text, encoding="utf-8")
+    if raw_text.strip() != job_text.strip():
+        (app_dir / "job_raw.txt").write_text(raw_text, encoding="utf-8")
 
     selected = select_history(history, layout, job_text)
     practices = spotlight.load_practices()

@@ -123,25 +123,15 @@
   <!-- ======================= TAILOR ======================= -->
   <section id="v-tailor">
     <h1>New resume</h1>
-    <p class="sub">Paste a job posting. The writer picks your most relevant experiences, writes bullets that cite your verified
-      facts, and every bullet is checked in code before it reaches the page.</p>
+    <p class="sub">Paste a posting and go. The writer picks your most relevant experiences and writes bullets that cite
+      your verified facts. Every bullet is checked in code before it reaches the page.</p>
     <div id="sampleNote" class="notice warn hidden">You're using the <b>sample history</b> (Jordan Example). Put your own in <b>History</b> first.</div>
     <div class="card">
-      <div class="grid g3">
-        <div><label>Company</label><input type="text" id="tCompany" placeholder="Lakeview Commerce"></div>
-        <div><label>Role</label><input type="text" id="tTitle" placeholder="Data Engineer Intern"></div>
-        <div><label>Posting link (optional)</label><input type="url" id="tUrl" placeholder="https://..."></div>
-      </div>
-      <div style="margin-top:12px"><label>Job posting</label>
-        <textarea id="tJob" style="min-height:260px" placeholder="Paste the full job description here"></textarea></div>
+      <textarea id="tJob" style="min-height:420px" placeholder="Paste the whole job posting here, straight from the job board. The extras (match scores, connections, buttons) are removed for you."></textarea>
       <div class="spread" style="margin-top:12px">
-        <label class="row" style="font-weight:400;color:var(--ink);margin:0"><input type="checkbox" id="tForce"> Replace an existing application with the same name</label>
-        <div class="row">
-          <button class="btn" id="tPaste">Copy prompt for ChatGPT</button>
-          <button class="btn primary" id="tApi">Generate with API</button>
-        </div>
+        <span class="small muted" id="tKeyHint"></span>
+        <button class="btn primary" id="tGo">Build resume &nbsp;&#10230;</button>
       </div>
-      <p class="small muted" id="tKeyHint" style="margin:8px 0 0"></p>
     </div>
   </section>
 
@@ -285,27 +275,28 @@ function render(state) {
   $("nFacts").textContent = c.facts ? c.facts + " facts" : "";
   $("foot").textContent = S.has_key ? "Writer: " + S.model : "No API key: copy and paste mode";
   $("sampleNote").classList.toggle("hidden", !c.sample);
-  $("tApi").disabled = !S.has_key;
   $("lApi").disabled = !S.has_key || !S.references.length;
   $("lPaste").disabled = !S.references.length;
-  $("tKeyHint").textContent = S.has_key ? `Uses ${S.model}; costs a few cents per resume.` :
-    "No API key set: use Copy prompt for ChatGPT, or add a key in Settings.";
+  $("tKeyHint").textContent = S.has_key ? `Writes with ${S.model} (a few cents per resume). Ctrl+Enter also works.` :
+    "No API key: this copies a prompt for ChatGPT, then you paste its reply back. Add a key in Settings to skip that.";
   renderApps(); renderSpotlight(); renderHistory(); renderSettings();
 }
 async function refresh() { render(await api("state")); }
 
 // ---------- tailor
-function tailorBody(mode) {
-  return { job: $("tJob").value, company: $("tCompany").value.trim(), title: $("tTitle").value.trim(),
-           url: $("tUrl").value.trim(), force: $("tForce").checked, mode };
+function buildResume() {
+  const job = $("tJob").value;
+  if (!job.trim()) return toast("Paste a job posting first.", true);
+  if (S.has_key) return busy("Writing your resume. This usually takes under a minute…", async () => {
+    const a = await api("tailor", { job, mode: "api" }); $("tJob").value = ""; await refresh(); openApp(a.name, a); toast("Resume built.");
+  });
+  busy("Preparing the prompt…", async () => {
+    const a = await api("tailor", { job, mode: "paste" }); await copy(a.paste_prompt); $("tJob").value = ""; await refresh(); openApp(a.name, a);
+    toast("Prompt copied. Paste it into ChatGPT, then paste the reply here.");
+  });
 }
-$("tApi").onclick = () => busy("Writing your resume. This usually takes under a minute…", async () => {
-  const a = await api("tailor", tailorBody("api")); await refresh(); openApp(a.name, a); toast("Resume built. Review it below.");
-});
-$("tPaste").onclick = () => busy("Preparing the prompt…", async () => {
-  const a = await api("tailor", tailorBody("paste")); await copy(a.paste_prompt); await refresh(); openApp(a.name, a);
-  toast("Prompt copied. Paste it into ChatGPT, then paste the reply here.");
-});
+$("tGo").onclick = buildResume;
+$("tJob").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); buildResume(); } });
 
 // ---------- applications
 function renderApps() {
