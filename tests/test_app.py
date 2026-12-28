@@ -206,3 +206,34 @@ def test_one_box_names_the_application_and_keeps_duplicates(data):
     meta = service.read_meta(a.app_dir)
     assert meta["company"] == "Acme" and meta["url"] == "https://jobs.example.com/acme/123"
     assert "Pat Placeholder" not in a.user and (a.app_dir / "job_raw.txt").exists()
+
+
+# ---------------------------------------------------------------- ChatGPT account writer
+
+FAKE_CODEX = r'''
+import json, sys
+args = sys.argv[1:]
+assert args[0] == "exec" and "--output-schema" in args and "--sandbox" in args
+schema = json.load(open(args[args.index("--output-schema") + 1], encoding="utf-8"))
+assert schema["additionalProperties"] is False          # strict schema was passed
+prompt = sys.stdin.read()
+assert "<job_posting>" in prompt                         # the full prompt arrived on stdin
+open(args[args.index("-o") + 1], "w", encoding="utf-8").write(open(sys.argv[0].replace("fake_codex.py", "reply.json"), encoding="utf-8").read())
+'''
+
+
+def test_chatgpt_writer_runs_codex_and_checks_the_reply(data, tmp_path, monkeypatch):
+    import sys as _sys
+    (tmp_path / "fake_codex.py").write_text(FAKE_CODEX, encoding="utf-8")
+    shutil.copy(ROOT / "examples" / "sample_reply.json", tmp_path / "reply.json")
+    launcher = tmp_path / "codex.cmd"
+    launcher.write_text(f'@"{_sys.executable}" "{tmp_path / "fake_codex.py"}" %*\n', encoding="utf-8")
+    monkeypatch.setenv("COPILOT_CODEX", str(launcher))
+    monkeypatch.setenv("COPILOT_WRITER", "chatgpt")
+
+    job = (ROOT / "examples" / "sample_job.txt").read_text(encoding="utf-8")
+    draft = service.new_application(job, "Lakeview", "Data Intern")
+    output, writer = service.run_writer(draft)
+    assert writer["mode"] == "chatgpt"
+    result = service.finish(draft.app_dir, output, writer)
+    assert result["bullets_dropped"] == 4                 # same checks as any other writer
