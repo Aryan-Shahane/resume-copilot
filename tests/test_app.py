@@ -87,8 +87,6 @@ def test_paste_flow_end_to_end(data):
     job = (ROOT / "examples" / "sample_job.txt").read_text(encoding="utf-8")
     draft = service.new_application(job, "Lakeview", "Data Intern")
     assert '"requirements"' in service.paste_prompt(draft)
-    with pytest.raises(FileExistsError):
-        service.new_application(job, "Lakeview", "Data Intern")
     reply = (ROOT / "examples" / "sample_reply.json").read_text(encoding="utf-8")
     result = service.finish(draft.app_dir, service.parse_reply(f"Here you go:\n```json\n{reply}\n```"),
                             {"mode": "paste"})
@@ -166,3 +164,45 @@ def test_api_refuses_invalid_history(server, data):
     before = (data / "history.yaml").read_text(encoding="utf-8")
     status, body = _call(server, "/api/raw", {"name": "history", "text": "entries: [{id: x}]"})
     assert status == 400 and (data / "history.yaml").read_text(encoding="utf-8") == before
+
+
+# ---------------------------------------------------------------- one-box paste
+
+BOARD_PASTE = """Software Engineer: Intern Opportunities for University Students, CoreAI, Redmond, WA
+Redmond, WA
+Internship
+91%
+STRONG MATCH
+Skill
+Acme is hiring a Software Engineering Intern for AI projects.
+Insider Connection @Acme
+2 email credits available today
+Beyond your network
+E
+N
+Pat Placeholder & 4 connections
+From your previous company
+Previously@Example University and...
+Find Any Email
+Responsibilities
+Build and test AI-enabled software in Python
+https://jobs.example.com/acme/123
+"""
+
+
+def test_job_board_extras_and_other_peoples_names_are_removed():
+    clean = service.clean_posting(BOARD_PASTE)
+    for gone in ("Pat Placeholder", "STRONG MATCH", "91%", "email credits", "Previously@", "\nE\n"):
+        assert gone not in clean
+    assert "Build and test AI-enabled software in Python" in clean
+    assert service.guess_company_title(clean) == ("Acme", "Software Engineer: Intern Opportunities for University Students")
+
+
+def test_one_box_names_the_application_and_keeps_duplicates(data):
+    a = service.new_application(BOARD_PASTE)
+    b = service.new_application(BOARD_PASTE)
+    assert "acme-software-engineer" in a.app_dir.name
+    assert b.app_dir.name == a.app_dir.name + "-2"
+    meta = service.read_meta(a.app_dir)
+    assert meta["company"] == "Acme" and meta["url"] == "https://jobs.example.com/acme/123"
+    assert "Pat Placeholder" not in a.user and (a.app_dir / "job_raw.txt").exists()
