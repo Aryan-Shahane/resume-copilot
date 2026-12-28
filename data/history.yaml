@@ -10,7 +10,8 @@
 #   details   optional longer context the writer may draw on
 #   bullet    optional approved wording, reused when it fits
 #   evidence  where the proof lives (never sent to a model)
-# `kind` must match a section's `kinds` in preferences.yaml.
+# `kind` decides which section an entry can go in (see `kinds` in preferences.yaml).
+# Use a kind no section accepts, such as `archive`, to keep an entry without ever using it.
 
 profile:
   name: Jordan Example
