@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="Resume Copilot logo" width="420"></p>
+
 # Resume Copilot
 
 A personal, evidence-grounded resume builder. You keep one history of everything you've done. For each job posting, an AI picks the experiences that fit and writes the bullets. Code then checks every claim against your verified facts before anything reaches the page, and you review a report of what was chosen, why, and what was rejected.
