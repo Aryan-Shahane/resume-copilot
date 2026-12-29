@@ -3,6 +3,8 @@
 layout:
   max_pages: 1
   max_bullet_chars: 200
+  # max_entries and max_bullets are recommendations: the writer sizes each section to the posting,
+  # adds relevant entries to fill the page, and the app trims the weakest bullets if it overflows.
   sections:                  # rendered in this order
     - id: education
       title: Education
