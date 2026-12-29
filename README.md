@@ -6,7 +6,7 @@ A personal, evidence-grounded resume builder. You keep one history of everything
 
 It replaces the loop of re-pasting your background into a chat window for every application, then checking by hand that nothing was exaggerated.
 
-> **Status:** working desktop app and CLI. The sample data describes a fictional person, *Jordan Example*.
+> **Status:** working desktop app and CLI, written in Rust: one 6 MB exe with no runtime to install. The sample data describes a fictional person, *Jordan Example*.
 
 ## How it works
 
@@ -40,47 +40,65 @@ All text is escaped before it goes into the LaTeX template, so content can't inj
 
 ## Desktop app
 
-`python -m copilot` (or the packaged `ResumeCopilot.exe`) opens the app in its own window:
+`ResumeCopilot.exe` with no arguments opens the app in its own window:
 
 - **New resume:** paste a posting, then generate with the API, or copy the prompt into ChatGPT and paste the reply back.
 - **Applications:** a letter-size preview, the review report, an editor for the wording (then rebuild), the posting, and status tracking.
   - **Resume & chat:** the resume preview sits beside a chat with ChatGPT, so you can look it over and ask for changes in plain words ("tighten the internship bullets"), on new or past applications. Each revision goes through the same fact checks and the preview and PDF are rebuilt; the conversation is saved with the application. Needs the ChatGPT or OpenAI writer.
+  - **Review replay:** plays back how the resume was made. The writer's first draft appears, Gemini's comments pin to the bullets they're about, the writer's revision retypes those bullets in place, and the fact checks strike anything they dropped.
+  - **Outreach:** finds recruiters and hiring managers at the company with [Apollo.io](https://www.apollo.io), and drafts a short note to each from the resume you built for the role. See [Recruiter outreach](#recruiter-outreach).
+  - **Save to Downloads:** copies the PDF to your Downloads folder as `First_Last_Company_N.pdf` (N counts your resumes for that company), ready to attach.
   - **Delete:** removes an application to the Recycle Bin, so it can be restored.
 - **Settings → Prompts:** view and edit the ChatGPT writer, Gemini reviewer and chat prompts. Edits are saved in `prompts/` in your data folder and can be reset to the defaults; they never turn off the fact checks.
 - **Spotlight:** reference resumes and the practices learned from them.
 - **History:** edit `history.yaml` and `preferences.yaml`. Saving validates the file and keeps a `.bak.yaml`.
 - **Settings:** who writes. **ChatGPT (your account)** runs OpenAI's Codex CLI (`npm install -g @openai/codex`, then `codex login`), so the resume comes from your ChatGPT plan with no API key. It uses `codex exec` with a strict `--output-schema`, in a read-only sandbox in an empty folder, with `--ephemeral`. **OpenAI API key** is billed per token. **Copy and paste** works with any chat model. Every bullet goes through the same checks whichever one writes.
-- **While you wait:** a progress panel lists the stages (writing, Gemini review, revision, checks, PDF) with the current one highlighted and a timer, and the app chimes when the resume is ready (a lower tone on failure). The window title flashes if it isn't in front. The chime can be turned off in Settings.
-- **Gemini review (optional):** paste a Gemini API key from Google AI Studio into Settings (it's tested before it's saved). Gemini then reads the posting on its own, lists requirements the draft's table left out, names stronger facts that went unused, and critiques weak bullets. The writer revises once with that critique, and the evidence checks run again on the revision. The critique appears at the top of the review report. If Gemini fails (quota, network), the first draft is used and the report says so. Code: `copilot/reviewer.py`.
+- **While you wait:** builds run in the background, so the rest of the app stays usable. A corner panel lists the stages (writing, Gemini review, revision, checks, PDF) with the current one highlighted and a timer, and the app chimes when the resume is ready (a lower tone on failure). The window title flashes if it isn't in front. The chime can be turned off in Settings.
+- **Gemini review (optional):** paste a Gemini API key from Google AI Studio into Settings (it's tested before it's saved). Gemini then reads the posting on its own, lists requirements the draft's table left out, names stronger facts that went unused, and critiques weak bullets. The writer revises once with that critique, and the evidence checks run again on the revision. The critique appears at the top of the review report. If Gemini fails (quota, network), the first draft is used and the report says so. Code: `src/reviewer.rs`.
 
 The app is a local web UI shown in a Microsoft Edge app window. Its server listens on `127.0.0.1` only, and every request must carry a random token created at launch. It exits when you close the window. PDFs come from LaTeX when it's installed; otherwise Google Chrome (or Edge, if Chrome isn't installed) prints the HTML version of the template, so nothing extra needs installing.
 
-Build the exe with PyInstaller (see `launcher.py`). It keeps all data in `Documents\ResumeCopilot`, which the CLI also uses once it exists.
+It keeps all data in `Documents\ResumeCopilot`, which the CLI uses too.
 
-## Quick start
+## Building
+
+Install Rust with [rustup](https://rustup.rs), then:
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-copy .env.example .env      # then add your OPENAI_API_KEY
+cargo build --release        # target\release\ResumeCopilot.exe
+cargo test
+python -m unittest outreach/test_apollo.py
 ```
+
+The MSVC toolchain (with Visual Studio's C++ build tools) works as is. To build with the GNU toolchain alone, with no MinGW or Visual Studio installed, two of its pieces need standing in for, set up once per machine:
+
+- **dlltool.** rustc calls it to make import libraries for Windows DLLs, and the toolchain's copy needs an assembler it doesn't ship. `tools/dlltool-shim.rs` stands in: it hands back MinGW's import library when the toolchain has one, and uses LLVM's dlltool (`rustup component add llvm-tools`, then copy `llvm-ar.exe` to `%USERPROFILE%\.cargo\tools\llvm-dlltool.exe`) for the rest. Build it with `rustc -O tools/dlltool-shim.rs -o %USERPROFILE%\.cargo\tools\dlltool-shim.exe` and point a git-ignored `.cargo/config.toml` at it:
+
+  ```toml
+  [target.x86_64-pc-windows-gnu]
+  rustflags = ["-C", "dlltool=C:/Users/<you>/.cargo/tools/dlltool-shim.exe"]
+  ```
+- **windres.** `build.rs` writes the icon's resource object itself, so no resource compiler is needed.
+
+No dependency compiles C code: HTTPS uses Windows' own TLS (SChannel).
 
 The template is [Jake's Resume](https://github.com/jakegut/resume) (MIT, Jake Gutierrez), the LaTeX resume template popular on Overleaf. PDFs are built with [Tectonic](https://tectonic-typesetting.github.io/) or pdflatex if either is installed; the app also looks for Tectonic in `%LOCALAPPDATA%\ResumeCopilot\tectonic\`. Otherwise headless Google Chrome prints `resume.html`, with Microsoft Edge as the fallback. Every PDF is checked for page count and for text that can be extracted (as ATS software does). The `.tex` file is always written too, for Overleaf.
 
 ```powershell
-python -m copilot check
-python -m copilot tailor examples/sample_job.txt --company "Lakeview Commerce" --title "Data Engineer Intern"
+ResumeCopilot check
+ResumeCopilot tailor examples/sample_job.txt --company "Lakeview Commerce" --title "Data Engineer Intern"
 ```
+
+(From a checkout, `cargo run --release -- <command>` does the same.)
 
 ### Your own data stays private
 
-Your data lives in one folder, chosen in this order: `$COPILOT_DATA`, then `Documents\ResumeCopilot`, then a git-ignored `data.local/`, then the `data/` sample. That folder holds `history.yaml`, `preferences.yaml`, `references/`, `practices.yaml`, `applications/` and `.env`. None of it is committed.
+Your data lives in one folder: `$COPILOT_DATA` if set, else `Documents\ResumeCopilot` (seeded with the sample on first run). That folder holds `history.yaml`, `preferences.yaml`, `references/`, `practices.yaml`, `applications/` and `.env`. None of it is committed.
 
 ### No API key? Use any chat model
 
 ```powershell
-python -m copilot tailor job.txt --company Acme --title "SWE Intern" --dry-run
+ResumeCopilot tailor job.txt --company Acme --title "SWE Intern" --dry-run
 ```
 
 This writes `prompt.md` and `writer_schema.json`. Paste them into ChatGPT, Claude or Gemini and save the JSON reply. Then run the same command with `--reply reply.json --force` in place of `--dry-run`. The evidence checks run either way.
@@ -88,7 +106,7 @@ This writes `prompt.md` and `writer_schema.json`. Paste them into ChatGPT, Claud
 To see the checks at work offline, use the prepared reply. It contains five deliberate mistakes: a fact borrowed from another job, an invented runtime, an unverified Kubernetes claim, BigQuery, and an unsupported skill.
 
 ```powershell
-python -m copilot tailor examples/sample_job.txt --company "Lakeview Commerce" --title "Data Engineer Intern" --reply examples/sample_reply.json --force
+ResumeCopilot tailor examples/sample_job.txt --company "Lakeview Commerce" --title "Data Engineer Intern" --reply examples/sample_reply.json --force
 ```
 
 ## What each run produces
@@ -100,50 +118,68 @@ Each run creates `applications/<date>-<company>-<title>/`:
 | `job.txt` | The posting as captured |
 | `prompt.md` | Exactly what the writer saw |
 | `writer_output.json` | The writer's raw structured reply |
-| `resume.yaml` | The resume as composed (edit by hand, then `python -m copilot render`) |
+| `first_draft.json` / `review.json` | The draft before Gemini's review, and the review (used by Review replay) |
+| `resume.yaml` | The resume as composed (edit it in the app's Edit tab, or by hand then `ResumeCopilot render`) |
 | `resume.tex` / `resume.html` / `resume.pdf` | Rendered output |
 | `changes.md` | The review |
 | `meta.json` | Provenance (history hash, entries sent with relevance scores, model, token usage, result) and application status |
+
+## Recruiter outreach
+
+The one part written in Python: [`outreach/apollo.py`](outreach/apollo.py), standard library only. The app runs it with your Python 3 and reads JSON back.
+
+1. **Find people (free).** Apollo's People API Search, filtered by the company's domain (guessed from the posting, editable) and titles like university recruiter, technical recruiter and engineering manager. It returns first names, titles and whether Apollo has an email, but no contact details, and uses no credits.
+2. **Reveal (1 Apollo credit each).** For the people you pick, People Enrichment returns the full name, work email and LinkedIn.
+3. **Draft.** The writer drafts a note under 110 words from your resume for that role, and only from it. Any number in the note that isn't on the resume is flagged, the same rule as resume bullets.
+4. **You send it.** Copy the message or open it in your email app. The app never sends anything.
+
+Create the Apollo key under Settings > Integrations > API Keys with access to People API Search and People Enrichment, and paste it into the app's Settings. Tests: `python -m unittest outreach/test_apollo.py`, plus an end-to-end test in `tests/app.rs` that runs the script against a local stand-in for Apollo.
 
 ## Spotlight
 
 Add resumes you admire (PDF, DOCX, TXT, MD or TEX):
 
 ```powershell
-python -m copilot spotlight add strong1.pdf strong2.docx
-python -m copilot spotlight stats             # bullet length, % with numbers, opening verbs, section order
-python -m copilot spotlight learn             # or --dry-run / --reply, like tailor
+ResumeCopilot spotlight add strong1.pdf strong2.docx
+ResumeCopilot spotlight stats             # bullet length, % with numbers, opening verbs, section order
+ResumeCopilot spotlight learn             # or --dry-run / --reply, like tailor
 ```
 
 A model turns the measurements and texts into general **practices** about form, never content. Any practice that quotes 5 or more words from a reference is rejected. The writer sees only the practices, never the reference resumes. Every generated bullet is also compared against the references: a run of 6 or more words shared with one, and absent from your own cited facts, drops the bullet as copied. Your own old resume can be a reference without blocking your own wording.
 
 ## Tracking
 
-Track progress with `python -m copilot status applications/<folder> interview --note "recruiter screen 1/12"`.
+Track progress with `ResumeCopilot status applications/<folder> interview --note "recruiter screen 1/12"`.
 
 ## Project layout
 
 ```
-copilot/
-  models.py     history, layout, rendered resume, and the writer's output schema
-  store.py      YAML loading/saving, data folder selection, .env
-  retrieve.py   ranks experiences against the posting (verified facts only)
-  prompt.py     writer instructions; the posting is fenced off as untrusted data
-  writer.py     OpenAI structured-output call (provider is swappable)
-  validate.py   deterministic evidence checks
-  compose.py    turns the writer's choices into a resume, enforcing checks and limits
-  render.py     Jinja -> LaTeX and HTML; PDF via LaTeX, Chrome or Edge; page-count and text-extraction checks
-  report.py     changes.md
-  spotlight.py  reference resumes, style measurements, practices, copy guard
-  service.py    the pipeline, shared by the CLI and the app
-  app.py        local server for the desktop app (127.0.0.1, per-launch token)
-  ui.html       the app's interface
-  cli.py        commands (no command opens the app)
-data/           sample history.yaml and preferences.yaml
+src/
+  models.rs     history, layout, rendered resume, and the writer's output schema
+  store.rs      YAML loading/saving, data folder, .env
+  retrieve.rs   ranks experiences against the posting (verified facts only)
+  prompt.rs     writer instructions; the posting is fenced off as untrusted data
+  writer.rs     ChatGPT (Codex CLI) or OpenAI API structured output
+  reviewer.rs   Gemini review and one bounded revision, with retry and fallback model
+  validate.rs   deterministic evidence checks
+  compose.rs    turns the writer's choices into a resume, enforcing checks and limits
+  outreach.rs   runs outreach/apollo.py, keeps contacts per application, drafts notes
+  render.rs     templates -> LaTeX and HTML; PDF via Tectonic, pdflatex, Chrome or Edge; page and text checks
+  report.rs     changes.md
+  spotlight.rs  reference resumes, style measurements, practices, copy guard
+  prompts.rs    the editable prompts
+  service.rs    the pipeline, shared by the CLI and the app
+  app.rs        local server for the desktop app (127.0.0.1, per-launch token)
+  cli.rs        commands (no command opens the app)
+  main.rs       the exe: windowed app, or the CLI when given a command
+assets/         ui.html (the app's interface) and icon.ico
 templates/      resume.tex.j2, resume.html.j2
-launcher.py     entry point for the packaged exe
+data/           sample history.yaml and preferences.yaml
 examples/       sample job posting and writer reply
-tests/
+tests/          core.rs (checks and composition), app.rs (pipeline, writers, reviewer, HTTP layer)
+build.rs        embeds the icon
+tools/          dlltool-shim.rs (see Building)
+outreach/       apollo.py (recruiter search via Apollo.io, in Python) and its tests
 ```
 
 ## Roadmap
@@ -156,4 +192,6 @@ tests/
 - [ ] **Chat refinement** for each application ("swap the TA role for StudySpot", "regenerate this bullet"), and saving liked bullets back to history as approved wording.
 - [x] **Spotlight:** private reference resumes used for style patterns only; their content is never copied.
 - [x] **Desktop app:** one window for tailoring, review, history editing, Spotlight and settings.
-- [ ] **Contacts:** find the right people for each application: recruiters thanked in "I accepted an offer" posts for that team, hiring managers, alumni. Capture only from pages you open yourself (no automated crawling of LinkedIn, which breaks its terms). Rank contacts by team and recency, and draft outreach grounded in your verified facts for you to send yourself. Contact data stays local.
+- [x] **Rust:** the app was rewritten from Python to Rust: one 6.4 MB exe (from 22.8 MB), same output.
+- [x] **Contacts (first version):** Apollo.io search, reveal and fact-grounded drafts, above.
+- [ ] **More contacts:** find the right people for each application: recruiters thanked in "I accepted an offer" posts for that team, hiring managers, alumni. Capture only from pages you open yourself (no automated crawling of LinkedIn, which breaks its terms). Rank contacts by team and recency, and draft outreach grounded in your verified facts for you to send yourself. Contact data stays local.
