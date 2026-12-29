@@ -1,9 +1,9 @@
 .env
-.venv/
+target/
+# Machine-specific build settings (see README "Building")
+.cargo/
 __pycache__/
 *.pyc
-.pytest_cache/
-out/
 # LaTeX build files
 *.aux
 *.log
@@ -13,4 +13,3 @@ out/
 data.local/
 applications/
 build/
-*.spec
