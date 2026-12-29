@@ -295,3 +295,49 @@ def test_gemini_key_is_tested_before_saving(data, monkeypatch):
     with pytest.raises(app.ApiError):
         app.handle("POST", "settings", {"gemini_key": "not-a-real-key"})
     assert not reviewer.has_gemini_key()
+
+
+def _built_app(data):
+    job = (ROOT / "examples" / "sample_job.txt").read_text(encoding="utf-8")
+    draft = service.new_application(job, "Lakeview", "Data Intern")
+    reply = (ROOT / "examples" / "sample_reply.json").read_text(encoding="utf-8")
+    service.finish(draft.app_dir, service.parse_reply(reply), {"mode": "paste"})
+    return draft.app_dir
+
+
+def test_delete_application_removes_it_from_the_list(data, monkeypatch):
+    app_dir = _built_app(data)
+    monkeypatch.setattr(service, "_to_recycle_bin", lambda p: False)   # keep tests off the real Recycle Bin
+    where = service.delete_application(app_dir.name)
+    assert not app_dir.exists() and Path(where).exists() and ".trash" in where
+    assert service.list_applications() == []
+    with pytest.raises(Exception):
+        service.delete_application("../outside")
+
+
+def test_chat_revises_the_resume_through_the_same_checks(data, monkeypatch):
+    from copilot import writer
+    app_dir = _built_app(data)
+    draft = ComposeOutput.model_validate_json((app_dir / "writer_output.json").read_text(encoding="utf-8"))
+    draft.sections[0].entries = draft.sections[0].entries[:1]   # the "revision": keep only the first entry
+    prompts = []
+
+    def fake_call(system, user, model=None, schema=None):
+        prompts.append(user)
+        return schema(reply="Kept only your strongest entry.", changed=True, output=draft), {"mode": "chatgpt"}
+    monkeypatch.setattr(writer, "call", fake_call)
+    monkeypatch.setenv("COPILOT_WRITER", "chatgpt")
+    out = service.chat(app_dir, "cut it down to my best entry")
+    assert out["changed"] and out["result"]["bullets_kept"] > 0
+    assert "cut it down to my best entry" in prompts[0] and "## The current draft" in prompts[0]
+    assert (app_dir / "writer_output.prev.json").exists()
+    assert [t["role"] for t in service.load_chat(app_dir)] == ["user", "assistant"]
+    service.chat(app_dir, "and now?")
+    assert "Conversation so far" in prompts[1] and "cut it down" in prompts[1]
+
+
+def test_chat_needs_a_writer(data, monkeypatch):
+    app_dir = _built_app(data)
+    monkeypatch.setenv("COPILOT_WRITER", "paste")
+    with pytest.raises(ValueError, match="needs a writer"):
+        service.chat(app_dir, "shorter please")
