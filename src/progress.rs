@@ -40,6 +40,13 @@ pub fn stage(key: &str) {
     s.insert("stage_started".into(), json!(now()));
 }
 
+/// The application being built, so the app can show its replay live.
+pub fn set_app(name: &str) {
+    if let Some(s) = STATE.lock().unwrap().as_mut().filter(|s| active(s)) {
+        s.insert("app".into(), json!(name));
+    }
+}
+
 pub fn note(text: &str) {
     if let Some(s) = STATE.lock().unwrap().as_mut().filter(|s| active(s)) {
         s.insert("note".into(), json!(text));

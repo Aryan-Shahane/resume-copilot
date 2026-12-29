@@ -257,6 +257,7 @@ pub fn review_and_revise(
     user: &str,
     draft: ComposeOutput,
     rewrite: impl FnOnce(&str, &str) -> anyhow::Result<ComposeOutput>,
+    on_review: impl FnOnce(&Value),
 ) -> (ComposeOutput, Value) {
     let mut record = json!({"reviewer": "gemini", "model": reviewer_model()});
     let review = match call_gemini(&crate::prompts::get("reviewer"), &review_prompt(user, &draft)) {
@@ -272,6 +273,7 @@ pub fn review_and_revise(
     review.missed_requirements.truncate(3);
     review.unshown_strengths.truncate(3);
     record["review"] = serde_json::to_value(&review).unwrap();
+    on_review(&record);
     if review.issues.is_empty() && review.missed_requirements.is_empty() && review.unshown_strengths.is_empty() {
         record["revised"] = json!(false);
         return (draft, record);

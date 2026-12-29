@@ -103,6 +103,8 @@ fn read_opt(p: &Path) -> String {
 fn application(name: &str) -> Result<Value> {
     let d = service::app_path(name)?;
     let meta = service::read_meta(&d)?;
+    let p = progress::snapshot();
+    let building = p["active"].as_bool() == Some(true) && p["app"].as_str() == Some(name);
     let paste = if meta.get("result").is_none() { service::paste_prompt(&service::Draft::load(&d)?) } else { String::new() };
     Ok(json!({
         "name": name,
@@ -114,6 +116,7 @@ fn application(name: &str) -> Result<Value> {
         "paste_prompt": paste,
         "chat": service::load_chat(&d),
         "replay": replay(&d),
+        "building": building,
         "contacts": crate::outreach::load(&d),
         "domain_guess": crate::outreach::guess_domain(&meta),
     }))
@@ -237,7 +240,9 @@ pub fn handle(method: &str, path: &str, body: &Value) -> Result<Value> {
                 }
                 stages.push(("check", "Checking every bullet against your facts".into()));
                 stages.push(("pdf", "Printing the PDF".into()));
+                let name = draft.app_dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 with_progress(stages, || {
+                    progress::set_app(&name);
                     let (output, info) = service::run_writer(&draft, opt(body, "model"), None)?;
                     service::finish(&draft.app_dir, &output, info)
                 })?;
@@ -269,6 +274,9 @@ pub fn handle(method: &str, path: &str, body: &Value) -> Result<Value> {
             Ok(json!({"prompts": prompts::listing()}))
         }
         ("GET", "progress") => Ok(progress::snapshot()),
+        // The replay data so far for an application being built: the first draft once it's
+        // written, Gemini's review once it's in, the final draft and kept bullets once it's done.
+        ("POST", "live") => Ok(replay(&service::app_path(s(body, "app"))?)),
         ("POST", "reply") => {
             let d = service::app_path(s(body, "app"))?;
             service::finish(&d, &service::parse_reply(s(body, "reply"))?, json!({"mode": "paste"}))?;

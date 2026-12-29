@@ -251,8 +251,9 @@ pub fn run_writer(draft: &Draft, model: Option<&str>, review: Option<bool>) -> R
     let (output, mut writer_info): (ComposeOutput, Value) = writer::call(&draft.system, &draft.user, model, &schema::compose_output())?;
     lap("write");
     let mut output = output;
+    // Written as soon as each exists, so the replay can play while the build runs.
+    std::fs::write(draft.app_dir.join("first_draft.json"), serde_json::to_string_pretty(&output)?)?;
     if review.unwrap_or_else(reviewer::reviewer_on) {
-        std::fs::write(draft.app_dir.join("first_draft.json"), serde_json::to_string_pretty(&output)?)?;
         progress::stage("review");
         // The revision applies a critique that's already written, so it needs little reasoning.
         let effort = store::env("COPILOT_REVISE_EFFORT");
@@ -265,7 +266,11 @@ pub fn run_writer(draft: &Draft, model: Option<&str>, review: Option<bool>) -> R
             Ok(out)
         };
         let first_texts: std::collections::HashSet<String> = bullet_texts(&output).collect();
-        let (revised, record) = reviewer::review_and_revise(&draft.system, &draft.user, output, rewrite);
+        let review_file = draft.app_dir.join("review.json");
+        let on_review = |r: &Value| {
+            let _ = std::fs::write(&review_file, serde_json::to_string_pretty(r).unwrap_or_default());
+        };
+        let (revised, record) = reviewer::review_and_revise(&draft.system, &draft.user, output, rewrite, on_review);
         if record["revised"].as_bool() == Some(true) {
             // Bullets the revision rewrote skip the fact checks (see EvidenceContext::unchecked).
             let changed: Vec<String> = bullet_texts(&revised).filter(|t| !first_texts.contains(t)).collect();
