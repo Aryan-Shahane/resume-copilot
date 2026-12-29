@@ -42,8 +42,9 @@ All text is escaped before it goes into the LaTeX template, so content can't inj
 
 - **New resume:** paste a posting, then generate with the API, or copy the prompt into ChatGPT and paste the reply back.
 - **Applications:** a letter-size preview, the review report, an editor for the wording (then rebuild), the posting, and status tracking.
-  - **Chat:** ask ChatGPT for changes in plain words ("tighten the internship bullets"). Each revision goes through the same fact checks and the PDF is rebuilt; the conversation is saved with the application. Needs the ChatGPT or OpenAI writer.
+  - **Resume & chat:** the resume preview sits beside a chat with ChatGPT, so you can look it over and ask for changes in plain words ("tighten the internship bullets"), on new or past applications. Each revision goes through the same fact checks and the preview and PDF are rebuilt; the conversation is saved with the application. Needs the ChatGPT or OpenAI writer.
   - **Delete:** removes an application to the Recycle Bin, so it can be restored.
+- **Settings → Prompts:** view and edit the ChatGPT writer, Gemini reviewer and chat prompts. Edits are saved in `prompts/` in your data folder and can be reset to the defaults; they never turn off the fact checks.
 - **Spotlight:** reference resumes and the practices learned from them.
 - **History:** edit `history.yaml` and `preferences.yaml`. Saving validates the file and keeps a `.bak.yaml`.
 - **Settings:** who writes. **ChatGPT (your account)** runs OpenAI's Codex CLI (`npm install -g @openai/codex`, then `codex login`), so the resume comes from your ChatGPT plan with no API key. It uses `codex exec` with a strict `--output-schema`, in a read-only sandbox in an empty folder, with `--ephemeral`. **OpenAI API key** is billed per token. **Copy and paste** works with any chat model. Every bullet goes through the same checks whichever one writes.
