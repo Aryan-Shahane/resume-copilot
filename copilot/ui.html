@@ -107,8 +107,20 @@
   .tabs button:hover { color: var(--ink); }
   .tabs button.on { color: var(--ink); border-color: var(--accent); }
   .pagewrap { overflow: hidden; width: 100%; }
+  #v-apps.focus .split { grid-template-columns: 1fr; }
+  #v-apps.focus #appList { display: none; }
+  .back { all: unset; cursor: pointer; font: 400 11px var(--mono); text-transform: uppercase; letter-spacing: .9px; color: var(--muted); margin-bottom: 14px; display: inline-block; }
+  .back:hover { color: var(--ink); }
+  .resplit { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr); gap: 22px; align-items: start; }
+  .resplit > * { min-width: 0; }
+  .chatpane { position: sticky; top: 16px; border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; background: var(--panel);
+              display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
+  .chathead { font: 400 11px var(--mono); text-transform: uppercase; letter-spacing: .9px; color: var(--muted); margin-bottom: 12px; }
+  .chatpane .chat { flex: 1; max-height: none; min-height: 120px; }
+  .chatpane textarea { min-height: 90px; margin-top: 12px; }
+  @media (max-width: 1100px) { .resplit { grid-template-columns: 1fr; } .chatpane { position: static; } }
   .chat { max-height: 52vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
-  .msg { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; max-width: 82%; }
+  .msg { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; max-width: 90%; }
   .msg.user { align-self: flex-end; background: var(--raise); }
   .msg span { font: 400 10px var(--mono); text-transform: uppercase; letter-spacing: .9px; color: var(--muted); }
   .msg p { margin: 4px 0 0; white-space: pre-wrap; }
@@ -305,6 +317,16 @@
       <div class="row" style="margin-top:10px"><button class="btn" id="soundTest">Play the chime</button></div>
     </div>
     <div class="card">
+      <h2>Prompts</h2>
+      <p class="small muted" style="margin-top:-4px">What ChatGPT and Gemini are asked to do. Edit them if you like; your version is saved in your data folder
+        and used from the next run. Editing never turns off the checks: every bullet is still verified against your facts.</p>
+      <div class="tabs" id="prTabs" style="margin-top:6px"></div>
+      <p class="small muted" id="prAbout"></p>
+      <textarea class="code" id="prText" spellcheck="false" style="min-height:340px"></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="prSave">Save prompt</button>
+        <button class="btn" id="prReset">Reset to default</button><span class="small muted" id="prState"></span></div>
+    </div>
+    <div class="card">
       <h2>About</h2>
       <p>Data folder: <code id="dataDir"></code> <button class="btn" id="setFolder" style="margin-left:6px">Open</button></p>
       <p>PDF engine: <span id="engine"></span></p>
@@ -407,7 +429,29 @@ function show(view) {
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "v-" + view));
   if (view === "history") loadRaw(rawName);
 }
-document.querySelectorAll("nav button[data-view]").forEach(b => b.onclick = () => { show(b.dataset.view); if (b.dataset.view === "settings") checkCodex(); });
+document.querySelectorAll("nav button[data-view]").forEach(b => b.onclick = () => { show(b.dataset.view); if (b.dataset.view === "settings") { checkCodex(); loadPrompts(); } });
+
+// ---------- prompts
+let P = [], pKey = "writer";
+async function loadPrompts() { try { P = (await api("prompts")).prompts; renderPrompts(); } catch (e) { toast(e.message, true); } }
+function renderPrompts() {
+  const p = P.find(x => x.key === pKey) || P[0]; if (!p) return;
+  $("prTabs").innerHTML = P.map(x => `<button data-p="${x.key}" class="${x.key === p.key ? "on" : ""}">${esc(x.label)}${x.custom ? " · edited" : ""}</button>`).join("");
+  $("prTabs").querySelectorAll("[data-p]").forEach(b => b.onclick = () => {
+    if ($("prText").value !== p.text && !confirm("Discard your unsaved changes to this prompt?")) return;
+    pKey = b.dataset.p; renderPrompts(); });
+  $("prAbout").textContent = p.about;
+  $("prText").value = p.text;
+  $("prState").textContent = p.custom ? "Using your edited version." : "Using the built-in default.";
+  $("prReset").disabled = !p.custom;
+}
+$("prSave").onclick = () => busy("Saving…", async () => {
+  P = (await api("prompts", { key: pKey, text: $("prText").value })).prompts; renderPrompts(); toast("Prompt saved. It's used from the next run.");
+});
+$("prReset").onclick = () => {
+  if (!confirm("Go back to the built-in prompt? Your edited version will be removed.")) return;
+  busy("Resetting…", async () => { P = (await api("prompts", { key: pKey, reset: true })).prompts; renderPrompts(); toast("Back to the default."); });
+};
 
 // ---------- global state
 function render(state) {
@@ -466,7 +510,9 @@ function fileUrl(f) { return `/file/${encodeURIComponent(current.name)}/${f}?t=$
 function renderApp() {
   const a = current, m = a.meta, r = m.result;
   const stages = S.stages.map(s => `<option ${s === m.status ? "selected" : ""}>${s}</option>`).join("");
-  let html = `<div class="spread"><div><h2 style="margin:0">${esc(m.label)}</h2>
+  $("v-apps").classList.add("focus");
+  let html = `<button class="back" id="aBack">← All applications</button>
+    <div class="spread"><div><h2 style="margin:0">${esc(m.label)}</h2>
       <div class="small muted">${esc((m.created || "").replace("T", " "))}${m.url ? ` · <span>${esc(m.url)}</span>` : ""}</div></div>
     <div class="row"><select id="aStage" style="width:auto">${stages}</select>
       <button class="btn" data-open="folder">Open folder</button>
@@ -487,15 +533,17 @@ function renderApp() {
         <div class="stat"><b>${r.bullets_dropped}</b><span>dropped by checks</span></div>
         <div class="stat"><b>${(r.gaps || []).length}</b><span>requirements you don't meet</span></div></div>
       <div style="margin-top:12px">${probs}</div>
-      <div class="tabs">${[["preview","Preview"],["chat","Chat" + (a.chat.length ? ` (${a.chat.length / 2})` : "")],["review","Review report"],["edit","Edit"],["job","Job posting"]]
+      <div class="tabs">${[["preview","Resume & chat"],["review","Review report"],["edit","Edit"],["job","Job posting"]]
         .map(([k, v]) => `<button data-tab="${k}" class="${appTab === k ? "on" : ""}">${v}</button>`).join("")}</div>
       <div id="aBody"></div>`;
   }
   $("appDetail").innerHTML = html;
+  $("aBack").onclick = () => { current = null; $("v-apps").classList.remove("focus"); renderApps();
+    $("appDetail").innerHTML = `<p class="muted">Pick an application.</p>`; };
   $("aDelete").onclick = () => {
     if (!confirm(`Delete "${m.label}"?\n\nIts folder (resume, PDF, review report and chat) goes to the Recycle Bin, so you can restore it from there.`)) return;
     busy("Deleting…", async () => {
-      const res = await api("delete", { app: a.name }); current = null; await refresh();
+      const res = await api("delete", { app: a.name }); current = null; $("v-apps").classList.remove("focus"); await refresh();
       $("appDetail").innerHTML = `<p class="muted">Deleted. It's in the ${res.where === "Recycle Bin" ? "Recycle Bin" : "trash folder"} if you need it back.</p>`;
       toast("Application deleted.");
     });
@@ -512,35 +560,13 @@ function renderApp() {
   $("appDetail").querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { appTab = b.dataset.tab; renderApp(); });
   const body = $("aBody");
   if (appTab === "preview") {
-    body.innerHTML = a.files.includes("resume.html") ? `<div class="pagewrap" id="pw"><iframe class="page" src="${fileUrl("resume.html")}"></iframe></div>
-      <p class="small muted">Same layout as the PDF. ${a.files.includes("resume.pdf") ? "Use Open PDF for the file you submit." : ""}</p>`
-      : `<p class="muted">No preview yet.</p>`;
+    body.innerHTML = `<div class="resplit"><div>${a.files.includes("resume.html")
+        ? `<div class="pagewrap" id="pw"><iframe class="page" src="${fileUrl("resume.html")}"></iframe></div>
+           <p class="small muted">Same layout as the PDF. ${a.files.includes("resume.pdf") ? "Use Open PDF for the file you submit." : ""}</p>`
+        : `<p class="muted">No preview yet.</p>`}</div>
+      <div class="chatpane" id="chatPane"></div></div>`;
+    renderChat(a, $("chatPane"));
     fitPage();
-  } else if (appTab === "chat") {
-    const canChat = S.can_write;
-    body.innerHTML = `<div class="chat" id="chatLog">${a.chat.length ? a.chat.map(t => `
-        <div class="msg ${t.role}"><span>${t.role === "user" ? "You" : (S.writer === "chatgpt" ? "ChatGPT" : "Writer")}</span>
-        <p>${esc(t.text)}</p>${t.changed ? '<em>Resume updated</em>' : ""}</div>`).join("")
-      : `<p class="muted">Ask for changes to this resume in plain words, like <i>"swap the second project for one that shows SQL"</i>,
-         <i>"tighten the internship bullets"</i> or <i>"why did you leave out my research?"</i>. Every revision goes through the same fact checks,
-         and the PDF is rebuilt.</p>`}</div>
-      ${canChat ? `<textarea id="chatMsg" style="min-height:80px;margin-top:12px" placeholder="What should change?"></textarea>
-        <div class="row" style="margin-top:8px"><button class="btn primary" id="chatSend">Send</button>
-        <span class="small muted">Ctrl+Enter sends.</span></div>`
-      : `<div class="notice warn" style="margin-top:12px">Chat needs a writer. Choose <b>ChatGPT (your account)</b> or an OpenAI API key in Settings.</div>`}`;
-    const log = $("chatLog"); log.scrollTop = log.scrollHeight;
-    if (canChat) {
-      const send = () => {
-        const msg = $("chatMsg").value.trim(); if (!msg) return toast("Type what should change.");
-        busy((S.writer === "chatgpt" ? "ChatGPT" : "The writer") + " is working on it…", async () => {
-          const res = await api("chat", { app: a.name, message: msg }); current = res.application; await refresh(); renderApp();
-          toast(res.changed ? "Resume updated." : "Replied.");
-        }, "Reply ready", true);
-      };
-      $("chatSend").onclick = send;
-      $("chatMsg").onkeydown = e => { if (e.key === "Enter" && e.ctrlKey) send(); };
-      $("chatMsg").focus();
-    }
   } else if (appTab === "review") {
     body.innerHTML = `<div class="report">${a.changes_html}</div>`;
   } else if (appTab === "edit") {
@@ -554,6 +580,32 @@ function renderApp() {
   } else {
     body.innerHTML = `<pre style="white-space:pre-wrap;font:inherit">${esc(a.job)}</pre>`;
   }
+}
+
+function renderChat(a, box) {
+  const canChat = S.can_write, who = S.writer === "chatgpt" ? "ChatGPT" : "Writer";
+  box.innerHTML = `<div class="chathead">Revise with ${who}</div>
+    <div class="chat" id="chatLog">${a.chat.length ? a.chat.map(t => `
+      <div class="msg ${t.role}"><span>${t.role === "user" ? "You" : who}</span>
+      <p>${esc(t.text)}</p>${t.changed ? '<em>Resume updated</em>' : ""}</div>`).join("")
+    : `<p class="muted small">Look over the resume and ask for changes in plain words, like <i>"swap the second project for one that shows SQL"</i>,
+       <i>"tighten the internship bullets"</i> or <i>"why did you leave out my research?"</i>. Every revision goes through the same fact checks,
+       and the preview and PDF are rebuilt.</p>`}</div>
+    ${canChat ? `<textarea id="chatMsg" placeholder="What should change?"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn primary" id="chatSend">Send</button>
+      <span class="small muted">Ctrl+Enter sends.</span></div>`
+    : `<div class="notice warn" style="margin-top:12px">Chat needs a writer. Choose <b>ChatGPT (your account)</b> or an OpenAI API key in Settings.</div>`}`;
+  const log = $("chatLog"); log.scrollTop = log.scrollHeight;
+  if (!canChat) return;
+  const send = () => {
+    const msg = $("chatMsg").value.trim(); if (!msg) return toast("Type what should change.");
+    busy(`${who === "Writer" ? "The writer" : who} is working on it…`, async () => {
+      const res = await api("chat", { app: a.name, message: msg }); current = res.application; await refresh(); renderApp();
+      toast(res.changed ? "Resume updated." : "Replied.");
+    }, "Reply ready", true);
+  };
+  $("chatSend").onclick = send;
+  $("chatMsg").onkeydown = e => { if (e.key === "Enter" && e.ctrlKey) send(); };
 }
 
 function fitPage() {  // show the letter-size page scaled to the panel's width

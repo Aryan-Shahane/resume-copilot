@@ -28,7 +28,7 @@ import yaml
 from . import service, spotlight, store
 from .models import History, Layout, Resume
 from .render import find_edge, find_engine, find_printer
-from . import progress, reviewer
+from . import progress, prompts, reviewer
 from .writer import WriterError, codex_status, default_model, has_api_key, writer_mode
 
 UI = store.BUNDLE / "copilot" / "ui.html" if (store.BUNDLE / "copilot" / "ui.html").exists() \
@@ -168,6 +168,14 @@ def handle(method: str, path: str, body: dict) -> object:
         finally:
             progress.finish()
         return {**out, "application": _application(d.name)}
+    if route == ("GET", "prompts"):
+        return {"prompts": prompts.listing()}
+    if route == ("POST", "prompts"):
+        if body.get("reset"):
+            prompts.reset(body.get("key", ""))
+        else:
+            prompts.save(body.get("key", ""), body.get("text", ""))
+        return {"prompts": prompts.listing()}
     if route == ("GET", "progress"):
         return progress.snapshot()
     if route == ("POST", "reply"):

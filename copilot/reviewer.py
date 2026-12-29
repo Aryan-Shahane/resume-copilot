@@ -160,7 +160,8 @@ def review_and_revise(system: str, user: str, draft: ComposeOutput,
     """Returns (output to use, review record). `rewrite(system, user)` calls the writer."""
     record: dict = {"reviewer": "gemini", "model": reviewer_model()}
     try:
-        review = call_gemini(REVIEW_SYSTEM, review_prompt(user, draft))
+        from .prompts import get
+        review = call_gemini(get("reviewer"), review_prompt(user, draft))
     except ReviewError as e:
         record["error"] = str(e)
         return draft, record

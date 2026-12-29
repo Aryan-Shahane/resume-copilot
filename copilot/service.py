@@ -10,10 +10,10 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from . import progress, spotlight, store
+from . import progress, prompts, spotlight, store
 from .compose import compose
 from .models import ComposeOutput
-from .prompt import SYSTEM, build_user_prompt
+from .prompt import build_user_prompt
 from .render import CompileResult, build_outputs
 from .report import build_report
 from .reviewer import report_section as reviewer_section
@@ -144,7 +144,8 @@ def new_application(job_text: str, company: str | None = None, title: str | None
     practices = spotlight.load_practices()
     user = build_user_prompt([e for e, _ in selected], verified_skills(history), layout, prefs,
                              job_text, practices)
-    (app_dir / "prompt.md").write_text(f"# System\n\n{SYSTEM}\n\n# User\n\n{user}", encoding="utf-8")
+    system = prompts.get("writer")
+    (app_dir / "prompt.md").write_text(f"# System\n\n{system}\n\n# User\n\n{user}", encoding="utf-8")
     (app_dir / "writer_schema.json").write_text(
         json.dumps(ComposeOutput.model_json_schema(), indent=2), encoding="utf-8")
     meta = {
@@ -157,7 +158,7 @@ def new_application(job_text: str, company: str | None = None, title: str | None
         "writer": {"mode": "pending"},
     }
     write_meta(app_dir, meta)
-    return Draft(app_dir, SYSTEM, user)
+    return Draft(app_dir, system, user)
 
 
 def paste_prompt(draft: Draft) -> str:
@@ -399,7 +400,7 @@ def chat(app_dir: Path, message: str, model: str | None = None) -> dict:
     convo = "\n".join(f"{'Candidate' if t['role'] == 'user' else 'You'}: {t['text']}" for t in history[-12:])
     prompt = (user + "\n\n## The current draft\n" + current_file.read_text(encoding="utf-8")
               + ("\n\n## Conversation so far\n" + convo if convo else "")
-              + "\n\n" + CHAT_RULES.format(message=message))
+              + "\n\n" + prompts.get("chat").format(message=message))
 
     progress.stage("write")
     turn, writer = call(system, prompt, model, schema=ChatTurn)
