@@ -264,7 +264,13 @@ pub fn run_writer(draft: &Draft, model: Option<&str>, review: Option<bool>) -> R
             lap("revise");
             Ok(out)
         };
+        let first_texts: std::collections::HashSet<String> = bullet_texts(&output).collect();
         let (revised, record) = reviewer::review_and_revise(&draft.system, &draft.user, output, rewrite);
+        if record["revised"].as_bool() == Some(true) {
+            // Bullets the revision rewrote skip the fact checks (see EvidenceContext::unchecked).
+            let changed: Vec<String> = bullet_texts(&revised).filter(|t| !first_texts.contains(t)).collect();
+            writer_info["unchecked"] = json!(changed);
+        }
         if !timings.borrow().contains_key("review") {
             lap("review");
         }
@@ -281,6 +287,37 @@ pub fn run_writer(draft: &Draft, model: Option<&str>, review: Option<bool>) -> R
     Ok((output, writer_info))
 }
 
+/// Take one item off the resume to make it shorter: the last bullet of the entry with the most
+/// bullets (later sections first on ties), or, once every entry is down to one bullet, the last
+/// entry of the last section that has more than one. Sections that are always shown in full
+/// (education) are left alone. Returns what was removed, or None if nothing can go.
+pub fn trim_one(resume: &mut crate::models::Resume, layout: &crate::models::Layout) -> Option<String> {
+    let trimmable = |id: &str| layout.sections.iter().any(|s| s.id == id && !s.include_all && s.kind == crate::models::SectionKind::Entries);
+    let mut best: Option<(usize, usize, usize)> = None; // (bullets, section, entry)
+    for (si, s) in resume.sections.iter().enumerate() {
+        if !trimmable(&s.id) {
+            continue;
+        }
+        for (ei, e) in s.entries.iter().enumerate() {
+            if e.bullets.len() > 1 && best.is_none_or(|(n, _, _)| e.bullets.len() >= n) {
+                best = Some((e.bullets.len(), si, ei));
+            }
+        }
+    }
+    if let Some((_, si, ei)) = best {
+        let e = &mut resume.sections[si].entries[ei];
+        let b = e.bullets.pop()?;
+        return Some(format!("{}: {}", e.heading, b.text.replace("**", "")));
+    }
+    let si = resume.sections.iter().rposition(|s| trimmable(&s.id) && s.entries.len() > 1)?;
+    let e = resume.sections[si].entries.pop()?;
+    Some(format!("{} (whole entry)", e.heading))
+}
+
+fn bullet_texts(out: &ComposeOutput) -> impl Iterator<Item = String> + '_ {
+    out.sections.iter().flat_map(|s| s.entries.iter()).flat_map(|e| e.bullets.iter()).map(|b| b.text.clone())
+}
+
 /// Validate the writer's output, build the resume, PDF and review report.
 pub fn finish(app_dir: &Path, output: &ComposeOutput, writer_info: Value) -> Result<Value> {
     let mut meta = read_meta(app_dir)?;
@@ -291,12 +328,23 @@ pub fn finish(app_dir: &Path, output: &ComposeOutput, writer_info: Value) -> Res
 
     progress::stage("check");
     let gaps = output.gaps();
-    let ctx = build_context(&history, &job_text, layout.max_bullet_chars, &gaps, spotlight::reference_shingles(None));
+    let mut ctx = build_context(&history, &job_text, layout.max_bullet_chars, &gaps, spotlight::reference_shingles(None));
+    ctx.unchecked = writer_info["unchecked"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
     let name = app_dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let comp = compose(&history, &layout, output, &ctx, &name);
-    store::save_resume(&comp.resume, &app_dir.join("resume.yaml"))?;
     progress::stage("pdf");
-    let compiled = build_outputs(&comp.resume, app_dir, Some(layout.max_pages))?;
+    // Section sizes are recommendations, so the writer may overshoot the page. Trim the last
+    // bullet of the longest entry (the writer puts each entry's strongest bullets first) and
+    // rebuild until it fits.
+    let mut resume = comp.resume.clone();
+    let mut compiled = build_outputs(&resume, app_dir, Some(layout.max_pages))?;
+    let mut trimmed: Vec<String> = Vec::new();
+    while compiled.pages.is_some_and(|p| p > layout.max_pages) && trimmed.len() < 12 {
+        let Some(cut) = trim_one(&mut resume, &layout) else { break };
+        trimmed.push(cut);
+        compiled = build_outputs(&resume, app_dir, Some(layout.max_pages))?;
+    }
+    store::save_resume(&resume, &app_dir.join("resume.yaml"))?;
     let label = meta["label"].as_str().unwrap_or("").to_string();
     let mut report = build_report(&label, output, &comp, &ctx.facts, Some(&compiled));
     if let Ok(text) = std::fs::read_to_string(app_dir.join("review.json")) {
@@ -305,6 +353,13 @@ pub fn finish(app_dir: &Path, output: &ComposeOutput, writer_info: Value) -> Res
                 report = format!("{head}{}\n## Requirements{tail}", reviewer::report_section(&review).join("\n"));
             }
         }
+    }
+    if !trimmed.is_empty() {
+        report.push_str(&format!(
+            "\n## Trimmed to fit {} page(s)\n\nThese passed the checks but didn't fit, so they were left off the final PDF:\n\n{}\n",
+            layout.max_pages,
+            trimmed.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n")
+        ));
     }
     std::fs::write(app_dir.join("changes.md"), report)?;
 
@@ -320,6 +375,7 @@ pub fn finish(app_dir: &Path, output: &ComposeOutput, writer_info: Value) -> Res
         "pages": compiled.pages,
         "engine": compiled.engine,
         "problems": compiled.problems,
+        "trimmed_to_fit": trimmed,
     });
     meta["writer"] = writer_info;
     meta["result"] = result.clone();

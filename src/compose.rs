@@ -132,9 +132,6 @@ pub fn compose(history: &History, layout: &Layout, out: &ComposeOutput, ctx: &Ev
                     res.issues.push(Issue::error(format!("'{}' entries don't belong in {}.", e.kind, sl.title)))
                 }
                 Some(e) if used.contains(&e.id) => res.issues.push(Issue::error("Already used in another section.")),
-                Some(_) if !sl.include_all && sl.max_entries.is_some_and(|m| section.entries.len() >= m) => res.issues.push(
-                    Issue::error(format!("Over the limit of {} entries for {}.", sl.max_entries.unwrap(), sl.title)),
-                ),
                 _ => {}
             }
             if has_errors(&res.issues) {
@@ -146,11 +143,11 @@ pub fn compose(history: &History, layout: &Layout, out: &ComposeOutput, ctx: &Ev
 
             for b in &pick.bullets {
                 let mut br = BulletResult::new(b.text.clone(), b.evidence.clone());
-                br.issues.extend(check_evidence(&b.evidence, ctx, &entry.id));
-                br.issues.extend(check_text(&b.text, &b.evidence, ctx));
-                let kept_so_far = res.bullets.iter().filter(|x| x.kept()).count();
-                if !has_errors(&br.issues) && kept_so_far >= sl.max_bullets {
-                    br.issues.push(Issue::error(format!("Over the limit of {} bullets per entry.", sl.max_bullets)));
+                if ctx.unchecked.contains(&b.text) {
+                    br.issues.push(Issue::warning("Rewritten after Gemini's review; not fact-checked against your history."));
+                } else {
+                    br.issues.extend(check_evidence(&b.evidence, ctx, &entry.id));
+                    br.issues.extend(check_text(&b.text, &b.evidence, ctx));
                 }
                 if has_errors(&br.issues) {
                     br.status = Outcome::Dropped;

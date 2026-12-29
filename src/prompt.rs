@@ -32,7 +32,18 @@ Hard rules:
 Finish with brief `notes`: gaps worth knowing about and any judgment calls you made."#;
 
 fn layout_text(layout: &Layout) -> String {
-    let mut lines = vec![format!("Page limit: {}. Max bullet length: {} characters.", layout.max_pages, layout.max_bullet_chars)];
+    let mut lines = vec![
+        format!("Page limit: {} (fill it). Max bullet length: {} characters.", layout.max_pages, layout.max_bullet_chars),
+        format!(
+            "Entry and bullet counts below are recommendations, not limits. Size each section to this posting: \
+             add entries beyond the recommendation when they are relevant, use fewer when they aren't, and give \
+             the most relevant entries more bullets than recommended. Aim to fill {} full page(s); a full page in this \
+             template holds roughly 16 to 20 bullets in total alongside education and skills. Relevance still comes \
+             first: never pad with weak material. If the resume runs over, the app trims the last bullets of the \
+             longest entries, so put each entry's strongest bullets first.",
+            layout.max_pages
+        ),
+    ];
     for s in &layout.sections {
         if s.kind == SectionKind::Skills {
             lines.push(format!("- section `{}` ({}): skills, at most {} groups", s.id, s.title, s.max_groups));
@@ -41,11 +52,14 @@ fn layout_text(layout: &Layout) -> String {
         let count = if s.include_all {
             "include all".to_string()
         } else {
-            format!("at most {} entries", s.max_entries.map(|m| m.to_string()).unwrap_or_else(|| "None".into()))
+            match s.max_entries {
+                Some(m) => format!("about {m} entries recommended"),
+                None => "as many entries as are relevant".into(),
+            }
         };
         let kinds = s.kinds.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", ");
         lines.push(format!(
-            "- section `{}` ({}): kinds [{}]; {}; at most {} bullets per entry",
+            "- section `{}` ({}): kinds [{}]; {}; about {} bullets per entry recommended",
             s.id, s.title, kinds, count, s.max_bullets
         ));
     }

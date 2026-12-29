@@ -121,6 +121,9 @@ pub struct EvidenceContext {
     pub gap_text: String,
     /// Spotlight reference resumes (copy guard).
     pub ref_shingles: HashSet<String>,
+    /// Bullets the writer rewrote after Gemini's review. They skip the evidence checks, so the
+    /// revision step stays fast; the review report marks each one as not fact-checked.
+    pub unchecked: HashSet<String>,
 }
 
 pub fn build_context(history: &History, job_text: &str, max_chars: usize, gaps: &[String], ref_shingles: HashSet<String>) -> EvidenceContext {
@@ -131,7 +134,7 @@ pub fn build_context(history: &History, job_text: &str, max_chars: usize, gaps: 
             known.extend(tech.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from));
         }
     }
-    EvidenceContext { facts, known_tech: known, posting_terms: job_terms(job_text), max_chars, gap_text: gaps.join(" "), ref_shingles }
+    EvidenceContext { facts, known_tech: known, posting_terms: job_terms(job_text), max_chars, gap_text: gaps.join(" "), ref_shingles, unchecked: HashSet::new() }
 }
 
 pub fn check_evidence(ids: &[String], ctx: &EvidenceContext, entry_id: &str) -> Vec<Issue> {

@@ -19,13 +19,15 @@ use std::time::Duration;
 
 const API: &str = "https://generativelanguage.googleapis.com/v1beta";
 /// One request: a low-thinking review takes seconds, so a minute means Gemini is struggling.
-const TIMEOUT: Duration = Duration::from_secs(60);
+// Per request. A healthy low-thinking review takes under 15 seconds, so a request that hangs
+// past this is cut off early enough to leave the lighter model time within BUDGET.
+const TIMEOUT: Duration = Duration::from_secs(40);
 /// The whole review, retries included. Past this the first draft is used, so a busy Gemini
 /// can't hold a resume up for minutes.
 const BUDGET: Duration = Duration::from_secs(90);
 const FALLBACK_MODEL: &str = "gemini-flash-lite-latest";
 /// Seconds between tries when Gemini is busy.
-const RETRY_WAITS: [u64; 2] = [4, 12];
+const RETRY_WAITS: [u64; 1] = [3];
 const BUSY: [u16; 3] = [429, 500, 503];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -195,7 +197,16 @@ fn post_with_retry(primary: &str, body: &Value, key: &str) -> Result<Value, Revi
             }
             match post(&format!("{API}/models/{m}:generateContent"), body, key) {
                 Ok(v) => return Ok(v),
-                Err(PostError::Network(e)) => return Err(ReviewError(format!("Couldn't reach Gemini: {e}"))),
+                Err(PostError::Network(e)) => {
+                    // A hang or dropped connection: often the model is overloaded, so try the
+                    // lighter model before giving up.
+                    last = format!("(no answer: {e})");
+                    if m == primary && models.len() > 1 {
+                        progress::note("Gemini didn't answer; switching to its lighter model…");
+                        break;
+                    }
+                    return Err(ReviewError(format!("Couldn't reach Gemini: {e}")));
+                }
                 Err(PostError::Status(400, msg)) if msg.to_lowercase().contains("thinking") && body["generationConfig"].get("thinkingConfig").is_some() => {
                     // A model that doesn't take a thinking level: ask again without one.
                     let mut plain = body.clone();
@@ -292,7 +303,7 @@ pub fn report_section(record: &Value) -> Vec<String> {
     lines.push(format!("**Verdict:** {}", r["verdict"].as_str().unwrap_or("")));
     lines.push(String::new());
     lines.push(if record["revised"].as_bool() == Some(true) {
-        "The writer revised the draft with this critique, and the revision went through the same evidence checks.".into()
+        "The writer revised the draft with this critique. Bullets it rewrote skip the fact checks and are marked below.".into()
     } else {
         "No revision was needed.".into()
     });
