@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
+
+from pydantic import BaseModel
 
 from . import progress, spotlight, store
 from .compose import compose
@@ -318,3 +321,100 @@ def parse_practices_reply(text: str) -> spotlight.PracticesOut:
     if start == -1 or end <= start:
         raise ValueError("No JSON object found in the reply.")
     return spotlight.PracticesOut.model_validate_json(text[start:end + 1])
+
+
+# ---------------------------------------------------------------- delete
+
+def _to_recycle_bin(path: Path) -> bool:
+    """Send a folder to the Windows Recycle Bin, so a deletion can be undone. False if unavailable."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class SHFILEOPSTRUCTW(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+    FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_NOERRORUI = 3, 0x4, 0x10, 0x40, 0x400
+    op = SHFILEOPSTRUCTW(None, FO_DELETE, str(path.resolve()) + "\0", None,
+                         FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI, False, None, None)
+    return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not path.exists()
+
+
+def delete_application(name: str) -> str:
+    """Remove an application folder: to the Recycle Bin on Windows, else to applications/.trash/.
+    Returns where it went."""
+    d = app_path(name)
+    if _to_recycle_bin(d):
+        return "Recycle Bin"
+    trash = store.APPLICATIONS / ".trash"
+    trash.mkdir(exist_ok=True)
+    target = trash / f"{d.name}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    d.rename(target)
+    return str(target)
+
+
+# ---------------------------------------------------------------- chat about a resume
+
+class ChatTurn(BaseModel):
+    reply: str              # a short answer to the candidate, plain sentences
+    changed: bool           # whether `output` differs from the current draft
+    output: ComposeOutput   # the full draft, revised if the request called for it
+
+
+CHAT_RULES = """## The candidate's request
+
+{message}
+
+Answer in `reply`: two or three plain sentences saying what you changed, or why you didn't.
+Return the complete draft in `output`, revised only as the request asks, and set `changed`.
+All the original rules still apply: every bullet must cite facts from the list above and claim nothing
+beyond them. If the candidate asks for something the facts don't support (a number, a tool, a result),
+say so in `reply` and leave it out; suggest adding it to their history if it's true. Your revision goes
+through the same automatic checks, and bullets that fail them are dropped."""
+
+
+def load_chat(app_dir: Path) -> list[dict]:
+    f = app_dir / "chat.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+
+
+def chat(app_dir: Path, message: str, model: str | None = None) -> dict:
+    """Ask the writer for a change to this resume, in conversation. A revision is checked and rebuilt
+    like any draft; the previous draft is kept as writer_output.prev.json."""
+    from .writer import call, has_api_key, writer_mode
+    message = message.strip()
+    if not message:
+        raise ValueError("Type what you'd like changed.")
+    mode = writer_mode()
+    if not (mode == "chatgpt" or (mode == "openai" and has_api_key())):
+        raise ValueError("Chat needs a writer: choose ChatGPT (your account) or an OpenAI API key in Settings.")
+    current_file = app_dir / "writer_output.json"
+    if not current_file.exists():
+        raise ValueError("Build this resume first, then chat about changes.")
+    system, _, user = (app_dir / "prompt.md").read_text(encoding="utf-8").partition("\n\n# User\n\n")
+    system = system.removeprefix("# System\n\n")
+    history = load_chat(app_dir)
+    convo = "\n".join(f"{'Candidate' if t['role'] == 'user' else 'You'}: {t['text']}" for t in history[-12:])
+    prompt = (user + "\n\n## The current draft\n" + current_file.read_text(encoding="utf-8")
+              + ("\n\n## Conversation so far\n" + convo if convo else "")
+              + "\n\n" + CHAT_RULES.format(message=message))
+
+    progress.stage("write")
+    turn, writer = call(system, prompt, model, schema=ChatTurn)
+    now = datetime.now().isoformat(timespec="seconds")
+    history.append({"role": "user", "text": message, "at": now})
+    result = None
+    if turn.changed:
+        (app_dir / "writer_output.prev.json").write_text(current_file.read_text(encoding="utf-8"), encoding="utf-8")
+        meta = read_meta(app_dir)
+        prior = meta.get("writer") or {}
+        result = finish(app_dir, turn.output, {**prior, "chat_turns": prior.get("chat_turns", 0) + 1,
+                                               "last_chat": writer.get("mode")})
+    reply = turn.reply
+    if result and result["bullets_dropped"]:
+        reply += f" (The checks dropped {result['bullets_dropped']} bullet(s); see the review report.)"
+    history.append({"role": "assistant", "text": reply, "at": now, "changed": turn.changed})
+    (app_dir / "chat.json").write_text(json.dumps(history, indent=2), encoding="utf-8")
+    return {"reply": reply, "changed": turn.changed, "result": result}

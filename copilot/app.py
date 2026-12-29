@@ -98,6 +98,7 @@ def _application(name: str) -> dict:
         "job": (d / "job.txt").read_text(encoding="utf-8") if (d / "job.txt").exists() else "",
         "files": [f for f in SERVABLE if (d / f).exists()],
         "paste_prompt": _paste_prompt_for(d) if "result" not in meta else "",
+        "chat": service.load_chat(d),
     }
 
 
@@ -154,6 +155,19 @@ def handle(method: str, path: str, body: dict) -> object:
             finally:
                 progress.finish()
         return _application(draft.app_dir.name)
+    if route == ("POST", "delete"):
+        where = service.delete_application(body.get("app", ""))
+        return {"ok": True, "where": where, "applications": service.list_applications()}
+    if route == ("POST", "chat"):
+        d = service.app_path(body.get("app", ""))
+        who = "ChatGPT" if writer_mode() == "chatgpt" else "The writer"
+        progress.start([("write", f"{who} considers your request"), ("check", "Checking every bullet against your facts"),
+                        ("pdf", "Printing the PDF")])
+        try:
+            out = service.chat(d, body.get("message", ""), body.get("model") or None)
+        finally:
+            progress.finish()
+        return {**out, "application": _application(d.name)}
     if route == ("GET", "progress"):
         return progress.snapshot()
     if route == ("POST", "reply"):
