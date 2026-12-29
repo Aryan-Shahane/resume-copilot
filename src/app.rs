@@ -557,7 +557,25 @@ fn header_value(req: &Request, name: &str) -> Option<String> {
     req.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|h| h.value.as_str().to_string())
 }
 
+/// Requests being handled right now. A build is one long request, so while this is
+/// above zero the app must not exit, however quiet the window has gone.
+static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct Busy;
+impl Busy {
+    fn enter() -> Busy {
+        BUSY.fetch_add(1, Ordering::SeqCst);
+        Busy
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn serve(mut req: Request, port: u16, token: &str, beat: &AtomicU64) {
+    let _busy = Busy::enter();
     let url = req.url().to_string();
     let path = url.split('?').next().unwrap_or("").to_string();
     let host_ok = header_value(&req, "Host").as_deref() == Some(&format!("127.0.0.1:{port}"));
@@ -670,13 +688,19 @@ pub fn run(window: bool) -> Result<i32> {
     }
     let mut child = if window { open_window(&server.url()) } else { None };
     let started = std::time::Instant::now();
-    // Exit when the window is gone: its process ended and the page went quiet, or no
-    // heartbeat for 3 minutes (background tabs only tick about once a minute).
+    // Exit when the window is gone. Never while a request (a build) is running. The
+    // launcher process can end while the window stays open (Edge hands the window to a
+    // process it already has), and a minimized or background window sends heartbeats
+    // only about once a minute, so a window counts as gone only after 90 quiet
+    // seconds, or 3 minutes if its process is still alive.
     loop {
         std::thread::sleep(Duration::from_secs(2));
+        if BUSY.load(Ordering::SeqCst) > 0 {
+            continue;
+        }
         let quiet = server.quiet_secs();
         let closed = child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(Some(_)))) && started.elapsed() > Duration::from_secs(5);
-        if (closed && quiet > 10) || quiet > 180 {
+        if (closed && quiet > 90) || quiet > 180 {
             break;
         }
     }
