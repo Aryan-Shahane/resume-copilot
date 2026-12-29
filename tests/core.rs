@@ -87,7 +87,7 @@ fn entry_in_wrong_section_is_dropped() {
 }
 
 #[test]
-fn limits_are_enforced() {
+fn section_sizes_are_recommendations_and_trimming_takes_the_longest_entry_first() {
     let (history, layout, ctx) = env();
     let b = BulletOut { text: "Built a Python Kafka consumer ingesting 2M events/day into PostgreSQL".into(), evidence: vec!["northwind-ingest".into()] };
     let out = ComposeOutput {
@@ -100,8 +100,17 @@ fn limits_are_enforced() {
         }],
     };
     let comp = compose(&history, &layout, &out, &ctx, "t");
-    let entry = &comp.resume.sections.iter().find(|s| s.id == "experience").unwrap().entries[0];
-    assert_eq!(entry.bullets.len(), layout.section("experience").unwrap().max_bullets);
+    let exp = |r: &copilot::models::Resume| r.sections.iter().find(|s| s.id == "experience").unwrap().entries[0].bullets.len();
+    // More bullets than recommended are kept: the page, not the slot, is the limit.
+    assert_eq!(exp(&comp.resume), 5);
+    assert!(layout.section("experience").unwrap().max_bullets < 5);
+    // Trimming to fit takes the last bullet of the longest entry and leaves education alone.
+    let mut resume = comp.resume.clone();
+    let edu_before = resume.sections.iter().find(|s| s.id == "education").unwrap().entries.len();
+    let cut = copilot::service::trim_one(&mut resume, &layout).unwrap();
+    assert!(cut.contains("Kafka consumer"), "{cut}");
+    assert_eq!(exp(&resume), 4);
+    assert_eq!(resume.sections.iter().find(|s| s.id == "education").unwrap().entries.len(), edu_before);
 }
 
 #[test]
