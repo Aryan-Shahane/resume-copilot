@@ -341,3 +341,21 @@ def test_chat_needs_a_writer(data, monkeypatch):
     monkeypatch.setenv("COPILOT_WRITER", "paste")
     with pytest.raises(ValueError, match="needs a writer"):
         service.chat(app_dir, "shorter please")
+
+
+def test_edited_prompts_are_used_and_can_be_reset(data):
+    from copilot import prompts
+    assert not any(p["custom"] for p in prompts.listing())
+    prompts.save("writer", "Write like Hemingway.\n" + prompts.default("writer"))
+    job = (ROOT / "examples" / "sample_job.txt").read_text(encoding="utf-8")
+    draft = service.new_application(job, "Lakeview", "Data Intern")
+    assert draft.system.startswith("Write like Hemingway.")
+    assert (draft.app_dir / "prompt.md").read_text(encoding="utf-8").startswith("# System\n\nWrite like Hemingway.")
+    with pytest.raises(ValueError, match="message"):
+        prompts.save("chat", "no placeholder here")
+    with pytest.raises(ValueError, match="empty"):
+        prompts.save("reviewer", "   ")
+    prompts.reset("writer")
+    assert prompts.get("writer") == prompts.default("writer")
+    prompts.save("chat", prompts.default("chat"))          # saving the default is the same as no edit
+    assert not (prompts.folder() / "chat.md").exists()
