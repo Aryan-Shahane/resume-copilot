@@ -144,7 +144,7 @@ pub fn compose(history: &History, layout: &Layout, out: &ComposeOutput, ctx: &Ev
             for b in &pick.bullets {
                 let mut br = BulletResult::new(b.text.clone(), b.evidence.clone());
                 if ctx.unchecked.contains(&b.text) {
-                    br.issues.push(Issue::warning("Rewritten after Gemini's review; not fact-checked against your history."));
+                    br.issues.push(Issue::warning("Rewritten after Claude's review; not fact-checked against your history."));
                 } else {
                     br.issues.extend(check_evidence(&b.evidence, ctx, &entry.id));
                     br.issues.extend(check_text(&b.text, &b.evidence, ctx));

@@ -68,7 +68,7 @@ fn state() -> Value {
         "can_write": writer::can_write(),
         "model": writer::default_model(),
         "pdf_engine": pdf_engine,
-        "has_gemini": reviewer::find_gemini().is_some(),
+        "has_reviewer": reviewer::find_claude().is_some(),
         "has_apollo": crate::outreach::has_key(),
         "has_python": crate::outreach::find_python().is_some(),
         "outreach_titles": crate::outreach::DEFAULT_TITLES,
@@ -126,7 +126,7 @@ fn read_json(p: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
 }
 
-/// What the Review replay tab animates: the writer's first draft, Gemini's critique, the draft
+/// What the Review replay tab animates: the writer's first draft, Claude's critique, the draft
 /// after revision (and any chat edits), and which bullets survived the fact checks.
 fn replay(d: &Path) -> Value {
     let Some(first) = read_json(&d.join("first_draft.json")) else { return Value::Null };
@@ -235,7 +235,7 @@ pub fn handle(method: &str, path: &str, body: &Value) -> Result<Value> {
             if s(body, "mode") == "api" {
                 let mut stages = vec![("write", format!("{} writes a draft", who()))];
                 if reviewer::reviewer_on() {
-                    stages.push(("review", "Gemini reviews it".into()));
+                    stages.push(("review", "Claude reviews it".into()));
                     stages.push(("revise", format!("{} revises", who())));
                 }
                 stages.push(("check", "Checking every bullet against your facts".into()));
@@ -274,10 +274,10 @@ pub fn handle(method: &str, path: &str, body: &Value) -> Result<Value> {
             Ok(json!({"prompts": prompts::listing()}))
         }
         ("GET", "progress") => Ok(progress::snapshot()),
-        // Gemini CLI: installed? signed in? Sends a one-word prompt to find out.
-        ("POST", "gemini_test") => Ok(reviewer::gemini_status(true)),
+        // Claude Code: installed? signed in? Sends a one-word prompt to find out.
+        ("POST", "reviewer_test") => Ok(reviewer::reviewer_status(true)),
         // The replay data so far for an application being built: the first draft once it's
-        // written, Gemini's review once it's in, the final draft and kept bullets once it's done.
+        // written, Claude's review once it's in, the final draft and kept bullets once it's done.
         ("POST", "live") => Ok(replay(&service::app_path(s(body, "app"))?)),
         ("POST", "reply") => {
             let d = service::app_path(s(body, "app"))?;
@@ -445,7 +445,7 @@ pub fn handle(method: &str, path: &str, body: &Value) -> Result<Value> {
                 store::save_env_value("COPILOT_SOUND", if on { "on" } else { "off" })?;
             }
             if let Some(on) = body["reviewer"].as_bool() {
-                store::save_env_value("COPILOT_REVIEWER", if on { "gemini" } else { "off" })?;
+                store::save_env_value("COPILOT_REVIEWER", if on { "claude" } else { "off" })?;
             }
             Ok(state())
         }

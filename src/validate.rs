@@ -121,7 +121,7 @@ pub struct EvidenceContext {
     pub gap_text: String,
     /// Spotlight reference resumes (copy guard).
     pub ref_shingles: HashSet<String>,
-    /// Bullets the writer rewrote after Gemini's review. They skip the evidence checks, so the
+    /// Bullets the writer rewrote after Claude's review. They skip the evidence checks, so the
     /// revision step stays fast; the review report marks each one as not fact-checked.
     pub unchecked: HashSet<String>,
 }

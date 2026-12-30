@@ -1,4 +1,4 @@
-//! The instructions sent to ChatGPT and Gemini, which the user can view and edit in Settings.
+//! The instructions sent to ChatGPT and Claude, which the user can view and edit in Settings.
 //!
 //! An edited prompt is saved in the data folder (prompts/<key>.md) and used instead of the built-in one;
 //! deleting it restores the default. Edits change what the models are asked to do, never the checks:
@@ -17,8 +17,8 @@ pub const INFO: &[(&str, &str, &str)] = &[
     ),
     (
         "reviewer",
-        "Gemini reviewer",
-        "The instructions Gemini gets when it reviews a draft. The writer's brief and the draft are added after them.",
+        "Claude reviewer",
+        "The instructions Claude gets when it reviews a draft. The writer's brief and the draft are added after them.",
     ),
     (
         "chat",

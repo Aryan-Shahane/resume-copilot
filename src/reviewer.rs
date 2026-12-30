@@ -1,6 +1,6 @@
-//! Independent review by a second model (Gemini) before anything reaches the PDF.
+//! Independent review by a second model (Claude) before anything reaches the PDF.
 //!
-//! 1. Gemini reads the posting on its own and lists what the role needs, so the writer can't
+//! 1. Claude reads the posting on its own and lists what the role needs, so the writer can't
 //!    hide a gap by leaving a requirement out of its table.
 //! 2. It critiques the draft: weak bullets, a stronger entry passed over, a requirement the
 //!    facts support but the draft doesn't show, wording that goes beyond the facts.
@@ -9,7 +9,7 @@
 //!
 //! A failed review never blocks a resume: the first draft is used and the report says why.
 //!
-//! Gemini is reached through the Gemini CLI on your Google account, not an API key.
+//! Claude is reached through Claude Code on your Claude plan, not an API key.
 
 use crate::models::ComposeOutput;
 use crate::store::env;
@@ -20,15 +20,15 @@ use std::path::PathBuf;
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
-/// Gemini runs through Google's Gemini CLI, signed in with your Google account (run `gemini`
-/// once in a terminal to sign in). No API key.
+/// The review runs through Claude Code (Anthropic's CLI) on your Claude plan: run `claude` once
+/// in a terminal to sign in. No API key.
 ///
-/// Models balance speed and accuracy: Flash for the review (faster than Pro, sharper than
-/// Lite), Flash-Lite as the fallback when Flash fails or is overloaded.
-const PRIMARY_MODEL: &str = "flash";
-const FALLBACK_MODEL: &str = "flash-lite";
-/// One CLI run. The CLI starts Node and signs in before it asks the model, so allow more
-/// than a bare API call would need.
+/// Models balance speed and accuracy: Sonnet at low effort for the review (much sharper than
+/// Haiku, much faster than Opus), Haiku as the fallback when Sonnet fails or is busy.
+const PRIMARY_MODEL: &str = "sonnet";
+const FALLBACK_MODEL: &str = "haiku";
+const EFFORT: &str = "low";
+/// One CLI run. The CLI starts up and signs in before it asks the model.
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// The whole review, fallback included. Past this the first draft is used.
 const BUDGET: Duration = Duration::from_secs(150);
@@ -59,21 +59,27 @@ pub struct ReviewOut {
 #[error("{0}")]
 pub struct ReviewError(pub String);
 
-pub type FakeGemini = dyn Fn(&str, &str) -> Result<ReviewOut, ReviewError> + Send + Sync;
-static FAKE: RwLock<Option<Box<FakeGemini>>> = RwLock::new(None);
+pub type FakeReviewer = dyn Fn(&str, &str) -> Result<ReviewOut, ReviewError> + Send + Sync;
+static FAKE: RwLock<Option<Box<FakeReviewer>>> = RwLock::new(None);
 
-/// Tests: stand in for Gemini.
-pub fn set_fake(f: Option<Box<FakeGemini>>) {
+/// Tests: stand in for the reviewer.
+pub fn set_fake(f: Option<Box<FakeReviewer>>) {
     *FAKE.write().unwrap() = f;
 }
 
-/// The gemini launcher (COPILOT_GEMINI overrides), looked for where npm installs it.
-pub fn find_gemini() -> Option<PathBuf> {
-    crate::writer::find_npm_cli("COPILOT_GEMINI", "gemini")
+/// The Claude Code executable (COPILOT_CLAUDE overrides). npm installs a `claude.cmd` launcher
+/// next to the real `claude.exe`; the exe is used directly so arguments skip cmd.exe's quoting.
+pub fn find_claude() -> Option<PathBuf> {
+    let p = crate::writer::find_npm_cli("COPILOT_CLAUDE", "claude")?;
+    let exe = p.parent()?.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+    Some(if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd")) && exe.is_file() { exe } else { p })
 }
 
+/// On when COPILOT_REVIEWER is "claude" (or "gemini", from older settings) and Claude Code is
+/// installed.
 pub fn reviewer_on() -> bool {
-    env("COPILOT_REVIEWER").to_lowercase() == "gemini" && (find_gemini().is_some() || FAKE.read().unwrap().is_some())
+    matches!(env("COPILOT_REVIEWER").to_lowercase().as_str(), "claude" | "gemini")
+        && (find_claude().is_some() || FAKE.read().unwrap().is_some())
 }
 
 pub fn reviewer_model() -> String {
@@ -113,12 +119,17 @@ pub fn revise_prompt(original_user: &str, draft: &ComposeOutput, review: &Review
     )
 }
 
-pub fn call_gemini(system: &str, user: &str) -> Result<ReviewOut, ReviewError> {
+fn reviewer_effort() -> String {
+    let e = env("COPILOT_REVIEWER_EFFORT");
+    if e.is_empty() { EFFORT.into() } else { e }
+}
+
+pub fn call_reviewer(system: &str, user: &str) -> Result<ReviewOut, ReviewError> {
     if let Some(f) = FAKE.read().unwrap().as_ref() {
         return f(system, user);
     }
-    let Some(path) = find_gemini() else {
-        return Err(ReviewError("Gemini CLI isn't installed. Run `npm install -g @google/gemini-cli`, then `gemini` once to sign in.".into()));
+    let Some(path) = find_claude() else {
+        return Err(ReviewError("Claude Code isn't installed. Run `npm install -g @anthropic-ai/claude-code`, then `claude` once to sign in.".into()));
     };
     // The CLI has no strict output schema, so the schema goes in the prompt and the reply is
     // checked against it here.
@@ -139,12 +150,12 @@ pub fn call_gemini(system: &str, user: &str) -> Result<ReviewOut, ReviewError> {
             break;
         }
         if !last.is_empty() {
-            progress::note("Gemini Flash didn't answer; trying Flash-Lite…");
+            progress::note(&format!("Claude {primary} didn't answer; trying {model}…"));
         }
         match run_cli(&path, model, &input, left.min(TIMEOUT)) {
             Ok(text) => match parse_review(&text) {
                 Ok(r) => return Ok(r),
-                Err(e) => last = format!("Gemini's reply wasn't usable: {e}."),
+                Err(e) => last = format!("Claude's reply wasn't usable: {e}."),
             },
             Err(e) => {
                 if e.contains("sign in") {
@@ -157,39 +168,44 @@ pub fn call_gemini(system: &str, user: &str) -> Result<ReviewOut, ReviewError> {
     Err(ReviewError(format!("{last} The first draft was used.")))
 }
 
-/// Run one headless prompt; returns the model's text. The prompt goes in on stdin and the
-/// argument is the instruction; it runs in an empty folder, so there are no files to touch.
+/// Run one headless prompt; returns the model's text. The prompt goes in on stdin, tools are
+/// off, nothing is saved as a session, and it runs in an empty folder so no project settings or
+/// CLAUDE.md files are picked up.
 fn run_cli(path: &std::path::Path, model: &str, input: &str, timeout: Duration) -> Result<String, String> {
     let work = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut cmd = proc::command(path);
-    cmd.args(["-m", model, "-o", "json", "-p", "Follow the instructions above exactly. Use no tools. Reply with only the JSON object."])
+    cmd.args(["-p", "Follow the instructions above exactly. Reply with only the JSON object."])
+        .args(["--model", model, "--effort", &reviewer_effort(), "--output-format", "json"])
+        .args(["--tools", "", "--no-session-persistence", "--strict-mcp-config"])
+        .args(["--system-prompt", "You review resumes. You answer with exactly one JSON object and nothing else."])
         .current_dir(work.path());
     let out = match proc::run(cmd, Some(input), timeout) {
         Ok(o) => o,
-        Err(proc::RunError::Timeout) => return Err(format!("Gemini ({model}) gave no answer within {} seconds.", timeout.as_secs())),
-        Err(e) => return Err(format!("Couldn't start Gemini CLI: {e}")),
+        Err(proc::RunError::Timeout) => return Err(format!("Claude ({model}) gave no answer within {} seconds.", timeout.as_secs())),
+        Err(e) => return Err(format!("Couldn't start Claude Code: {e}")),
     };
     let reply = crate::models::json_object(&out.stdout).ok().and_then(|t| serde_json::from_str::<Value>(t).ok());
-    if let Some(msg) = reply.as_ref().and_then(|v| v["error"]["message"].as_str().or_else(|| v["error"].as_str())) {
-        return Err(cli_error(model, msg));
-    }
-    match reply.as_ref().and_then(|v| v["response"].as_str()) {
-        Some(text) if out.success() => Ok(text.to_string()),
-        _ => {
-            let text = if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr };
-            let lines: Vec<&str> = text.trim().lines().collect();
-            let detail = lines[lines.len().saturating_sub(4)..].join(" | ");
-            Err(cli_error(model, if detail.is_empty() { "no reply" } else { &detail }))
+    if let Some(v) = &reply {
+        let text = v["result"].as_str().unwrap_or("");
+        if v["is_error"].as_bool() == Some(true) {
+            return Err(cli_error(model, if text.is_empty() { v["subtype"].as_str().unwrap_or("error") } else { text }));
+        }
+        if out.success() && !text.is_empty() {
+            return Ok(text.to_string());
         }
     }
+    let text = if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr };
+    let lines: Vec<&str> = text.trim().lines().collect();
+    let detail = lines[lines.len().saturating_sub(4)..].join(" | ");
+    Err(cli_error(model, if detail.is_empty() { "no reply" } else { &detail }))
 }
 
 fn cli_error(model: &str, detail: &str) -> String {
     let low = detail.to_lowercase();
-    if ["auth", "login", "sign in", "credential"].iter().any(|w| low.contains(w)) {
-        format!("Gemini CLI needs you to sign in: open a terminal, run `gemini` and choose Login with Google. ({detail})")
+    if ["login", "log in", "logged in", "auth", "sign in", "credential", "api key"].iter().any(|w| low.contains(w)) {
+        format!("Claude Code needs you to sign in: open a terminal, run `claude` and sign in with your Claude account. ({detail})")
     } else {
-        format!("Gemini ({model}) failed: {detail}")
+        format!("Claude ({model}) failed: {detail}")
     }
 }
 
@@ -201,9 +217,9 @@ pub fn parse_review(text: &str) -> Result<ReviewOut, String> {
 
 /// {installed, path, version, ok, detail} for Settings. `try_it` sends a tiny prompt, which
 /// shows whether you're signed in.
-pub fn gemini_status(try_it: bool) -> Value {
-    let Some(path) = find_gemini() else {
-        return json!({"installed": false, "detail": "Gemini CLI not found. Install it: npm install -g @google/gemini-cli"});
+pub fn reviewer_status(try_it: bool) -> Value {
+    let Some(path) = find_claude() else {
+        return json!({"installed": false, "detail": "Claude Code not found. Install it: npm install -g @anthropic-ai/claude-code"});
     };
     let mut cmd = proc::command(&path);
     cmd.arg("--version");
@@ -225,8 +241,8 @@ pub fn review_and_revise(
     rewrite: impl FnOnce(&str, &str) -> anyhow::Result<ComposeOutput>,
     on_review: impl FnOnce(&Value),
 ) -> (ComposeOutput, Value) {
-    let mut record = json!({"reviewer": "gemini", "via": "gemini cli", "model": reviewer_model()});
-    let review = match call_gemini(&crate::prompts::get("reviewer"), &review_prompt(user, &draft)) {
+    let mut record = json!({"reviewer": "claude", "via": "claude code", "model": reviewer_model(), "effort": reviewer_effort()});
+    let review = match call_reviewer(&crate::prompts::get("reviewer"), &review_prompt(user, &draft)) {
         Ok(r) => r,
         Err(e) => {
             record["error"] = json!(e.0);
@@ -258,7 +274,7 @@ pub fn review_and_revise(
 }
 
 pub fn report_section(record: &Value) -> Vec<String> {
-    let mut lines = vec!["## Gemini review".to_string(), String::new()];
+    let mut lines = vec!["## Claude review".to_string(), String::new()];
     let error = record["error"].as_str();
     if record.get("review").is_none() {
         if let Some(e) = error {

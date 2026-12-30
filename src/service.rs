@@ -236,7 +236,7 @@ pub fn parse_reply(text: &str) -> Result<ComposeOutput> {
     ComposeOutput::from_reply(text)
 }
 
-/// Write, then (if the Gemini reviewer is on) review and revise once. The review is saved
+/// Write, then (if the Claude reviewer is on) review and revise once. The review is saved
 /// next to the application and folded into changes.md by finish().
 pub fn run_writer(draft: &Draft, model: Option<&str>, review: Option<bool>) -> Result<(ComposeOutput, Value)> {
     // Seconds per stage, saved with the application, so slow runs can be explained.
