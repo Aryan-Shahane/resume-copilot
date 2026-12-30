@@ -53,7 +53,7 @@ fn data() -> Data {
     }
     store::set_data_dir(Some(dir.clone()));
     store::ensure_data().unwrap();
-    for k in ["OPENAI_API_KEY", "COPILOT_WRITER", "COPILOT_REVIEWER", "COPILOT_CODEX", "COPILOT_GEMINI"] {
+    for k in ["OPENAI_API_KEY", "COPILOT_WRITER", "COPILOT_REVIEWER", "COPILOT_CODEX", "COPILOT_CLAUDE"] {
         std::env::remove_var(k);
     }
     writer::set_fake(None);
@@ -310,7 +310,7 @@ fn chatgpt_writer_runs_codex_and_checks_the_reply() {
     assert_eq!(result["bullets_dropped"], 4); // same checks as any other writer
 }
 
-// ---------------------------------------------------------------- Gemini reviewer
+// ---------------------------------------------------------------- Claude reviewer
 
 fn fake_writer_and_gemini(review: Result<Value, String>) -> Arc<Mutex<Vec<String>>> {
     let first: Value = serde_json::from_str(&sample("sample_reply.json")).unwrap();
@@ -350,8 +350,8 @@ fn gemini_review_revises_once_and_reports() {
     assert_eq!(info["review"]["revised"], true);
     service::finish(&draft.app_dir, &output, info).unwrap();
     let report = std::fs::read_to_string(draft.app_dir.join("changes.md")).unwrap();
-    assert!(report.contains("## Gemini review") && report.contains("Solid but generic."));
-    assert!(report.find("## Gemini review").unwrap() < report.find("## Requirements").unwrap());
+    assert!(report.contains("## Claude review") && report.contains("Solid but generic."));
+    assert!(report.find("## Claude review").unwrap() < report.find("## Requirements").unwrap());
     writer::set_fake(None);
     reviewer::set_fake(None);
 }
