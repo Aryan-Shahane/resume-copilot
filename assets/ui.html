@@ -171,7 +171,7 @@
   ::-webkit-scrollbar-track { background: transparent; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
-  /* ---- review replay: the draft, Gemini's comments, then the writer's edits, played back */
+  /* ---- review replay: the draft, Claude's comments, then the writer's edits, played back */
   .rp { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
   .rp-bar { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; }
   .rp-act { font: 400 10.5px var(--mono); text-transform: uppercase; letter-spacing: 1.1px; color: var(--muted); }
@@ -356,7 +356,7 @@
         <label class="opt"><input type="radio" name="writer" value="openai"> <span><b>OpenAI API key</b><br>
           <span class="muted">Pay per use, a few cents per resume. Key below.</span></span></label>
         <label class="opt"><input type="radio" name="writer" value="paste"> <span><b>Copy and paste</b><br>
-          <span class="muted">Copy the prompt into any chat (ChatGPT, Gemini, Claude) and paste the reply back.</span></span></label>
+          <span class="muted">Copy the prompt into any chat (ChatGPT, Claude, Gemini) and paste the reply back.</span></span></label>
       </div>
     </div>
     <div class="card">
@@ -369,14 +369,13 @@
       <p class="small muted">Stored in <code>.env</code> in your data folder, on this computer only.</p>
     </div>
     <div class="card">
-      <h2>Gemini review</h2>
-      <p class="small muted" style="margin-top:-4px">Gemini reads the posting on its own, critiques the draft, and the writer revises once.
+      <h2>Claude review</h2>
+      <p class="small muted" style="margin-top:-4px">Claude reads the posting on its own, critiques the draft, and the writer revises once.
         Bullets the revision rewrites skip the fact checks, to keep it fast; the report marks them. Adds about a minute. Doesn't apply to copy and paste.</p>
-      <p class="small muted">Runs through <b>Gemini CLI</b> on your Google account, so there's no API key. Uses Gemini Flash (fast, still sharp),
-        and Flash-Lite if Flash is busy. Set up once: <code>npm install -g @google/gemini-cli</code>, then run <code>gemini</code> in a terminal and choose
-        <b>Login with Google</b>.</p>
+      <p class="small muted">Runs through <b>Claude Code</b> on your Claude plan, so there's no API key. Uses Claude Sonnet at low effort (fast, still sharp),
+        and Haiku if Sonnet is busy. Set up once: <code>npm install -g @anthropic-ai/claude-code</code>, then run <code>claude</code> in a terminal and sign in.</p>
       <div class="row" style="margin-top:6px"><label class="opt" style="padding:8px 12px"><input type="checkbox" id="gOn"> <span>Review every resume</span></label>
-        <button class="btn" id="gTest">Test Gemini CLI</button><span class="small muted" id="gemState"></span></div>
+        <button class="btn" id="gTest">Test Claude Code</button><span class="small muted" id="gemState"></span></div>
     </div>
     <div class="card">
       <h2>Recruiter outreach (Apollo.io)</h2>
@@ -398,7 +397,7 @@
     </div>
     <div class="card">
       <h2>Prompts</h2>
-      <p class="small muted" style="margin-top:-4px">What ChatGPT and Gemini are asked to do. Edit them if you like; your version is saved in your data folder
+      <p class="small muted" style="margin-top:-4px">What ChatGPT and Claude are asked to do. Edit them if you like; your version is saved in your data folder
         and used from the next run. Editing never turns off the checks: every bullet is still verified against your facts.</p>
       <div class="tabs" id="prTabs" style="margin-top:6px"></div>
       <p class="small muted" id="prAbout"></p>
@@ -570,7 +569,7 @@ function render(state) {
   $("nRefs").textContent = S.references.length || "";
   $("nFacts").textContent = c.facts ? c.facts + " facts" : "";
   const WRITERS = { chatgpt: "ChatGPT (your account)", openai: "OpenAI API · " + S.model, paste: "Copy and paste" };
-  $("foot").textContent = "Writer: " + (S.can_write ? WRITERS[S.writer] + (S.reviewer ? " · Gemini review" : "") : "Copy and paste");
+  $("foot").textContent = "Writer: " + (S.can_write ? WRITERS[S.writer] + (S.reviewer ? " · Claude review" : "") : "Copy and paste");
   $("sampleNote").classList.toggle("hidden", !c.sample);
   $("lApi").disabled = !S.can_write || !S.references.length;
   $("lApi").textContent = S.writer === "chatgpt" ? "Learn with ChatGPT" : "Learn with API";
@@ -592,7 +591,7 @@ function buildResume() {
     if (runningJob) return toast(busyMsg(), true);
     $("tJob").value = "";
     refreshSoon();
-    const job_ = background((S.writer === "chatgpt" ? "ChatGPT is writing your resume" : "Writing your resume") + (S.reviewer ? ", then Gemini reviews it" : ""),
+    const job_ = background((S.writer === "chatgpt" ? "ChatGPT is writing your resume" : "Writing your resume") + (S.reviewer ? ", then Claude reviews it" : ""),
       async () => { const a = await api("tailor", { job, mode: "api" }); await refresh(); return a; },
       "Resume ready", a => { show("apps"); openApp(a.name, a); });
     startLive(job_);
@@ -741,7 +740,7 @@ function renderApp() {
 }
 
 // ---------------------------------------------------------------- review replay
-// Plays back one build: the writer's first draft appears, Gemini's comments pin to the bullets they're
+// Plays back one build: the writer's first draft appears, Claude's comments pin to the bullets they're
 // about, the writer's revision retypes them in place, and the fact checks strike anything they dropped.
 const REPLAY = { n: 0 }, LIVE = { n: 0 };   // each family stops its own older replays
 let livePage = 0;                            // the New resume page's current live build
@@ -834,15 +833,15 @@ function renderReplay(a, box, live) {
     }
     await wait(900); if (!alive()) return;
 
-    // ---- Act 2: Gemini's critique
-    act(2, "Gemini reviews");
-    if (live && S.reviewer) await need(r => (r.review && r.review.review) || r.final, "Gemini is reading the posting and the draft…");
+    // ---- Act 2: Claude's critique
+    act(2, "Claude reviews");
+    if (live && S.reviewer) await need(r => (r.review && r.review.review) || r.final, "Claude is reading the posting and the draft…");
     if (!alive()) return;
     const rec = R.review || {}, rv = rec.review;
     if (!rv) {
-      note("gemini", "Gemini", `<p>The review didn't run for this build${rec.error ? `: ${esc(rec.error)}` : "."}</p>`);
+      note("gemini", "Claude", `<p>The review didn't run for this build${rec.error ? `: ${esc(rec.error)}` : "."}</p>`);
     } else {
-      note("gemini", "Gemini · verdict", `<p>${esc(rv.verdict)}</p>`);
+      note("gemini", "Claude · verdict", `<p>${esc(rv.verdict)}</p>`);
       await wait(1100); if (!alive()) return;
       let n = 0;
       for (const issue of rv.issues || []) {
@@ -853,15 +852,15 @@ function renderReplay(a, box, live) {
           best.li.classList.add("flag");
           best.li.insertAdjacentHTML("afterbegin", `<span class="pin">${n}</span>`); scrollTo(best.li);
         }
-        note("gemini", `<span class="num">${n}</span> Gemini`, `<p>${esc(issue.problem)}</p><p>→ ${esc(issue.suggestion)}</p>`);
+        note("gemini", `<span class="num">${n}</span> Claude`, `<p>${esc(issue.problem)}</p><p>→ ${esc(issue.suggestion)}</p>`);
         await wait(1500); if (!alive()) return;
       }
       if ((rv.missed_requirements || []).length)
-        note("gemini", "Gemini · requirements the draft left out", `<ul>${rv.missed_requirements.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`);
+        note("gemini", "Claude · requirements the draft left out", `<ul>${rv.missed_requirements.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`);
       if ((rv.unshown_strengths || []).length)
-        note("gemini", "Gemini · facts it underused", `<ul>${rv.unshown_strengths.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`);
+        note("gemini", "Claude · facts it underused", `<ul>${rv.unshown_strengths.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`);
       if (!(rv.issues || []).length && !(rv.missed_requirements || []).length && !(rv.unshown_strengths || []).length)
-        note("gemini", "Gemini", `<p>No issues found.</p>`);
+        note("gemini", "Claude", `<p>No issues found.</p>`);
     }
     await wait(1200); if (!alive()) return;
 
@@ -1113,7 +1112,7 @@ document.querySelectorAll('input[name=writer]').forEach(r => r.onchange = () => 
 }));
 function renderSettings() {
   $("soundOn").checked = S.sound !== false;
-  if (!$("gemState").dataset.tested) $("gemState").textContent = S.has_gemini ? "Gemini CLI found." : "Gemini CLI not found: install it, then sign in.";
+  if (!$("gemState").dataset.tested) $("gemState").textContent = S.has_reviewer ? "Claude Code found." : "Claude Code not found: install it, then sign in.";
   $("gOn").checked = S.reviewer; $("gOn").disabled = !S.has_gemini;
   $("apState").textContent = S.has_apollo ? "(saved)" : "(none)";
   $("pyState").textContent = S.has_python ? "(found)" : "(not found: install it from python.org)";
@@ -1125,8 +1124,8 @@ function renderSettings() {
 }
 $("soundOn").onchange = () => busy("Saving…", async () => render(await api("settings", { sound: $("soundOn").checked })));
 $("soundTest").onclick = () => setTimeout(() => chime(true), 50);
-$("gTest").onclick = () => busy("Asking Gemini CLI for a one-word reply…", async () => {
-  const r = await api("gemini_test", {}), el = $("gemState");
+$("gTest").onclick = () => busy("Asking Claude for a one-word reply…", async () => {
+  const r = await api("reviewer_test", {}), el = $("gemState");
   el.dataset.tested = "1";
   el.textContent = !r.installed ? r.detail : `${r.version ? "v" + r.version + ": " : ""}${r.detail}`;
   el.style.color = r.ok ? "var(--ok)" : "var(--bad)";
