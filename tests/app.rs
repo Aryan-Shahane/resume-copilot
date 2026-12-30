@@ -53,12 +53,11 @@ fn data() -> Data {
     }
     store::set_data_dir(Some(dir.clone()));
     store::ensure_data().unwrap();
-    for k in ["OPENAI_API_KEY", "COPILOT_WRITER", "COPILOT_REVIEWER", "GEMINI_API_KEY", "COPILOT_CODEX"] {
+    for k in ["OPENAI_API_KEY", "COPILOT_WRITER", "COPILOT_REVIEWER", "COPILOT_CODEX", "COPILOT_GEMINI"] {
         std::env::remove_var(k);
     }
     writer::set_fake(None);
     reviewer::set_fake(None);
-    reviewer::set_fake_key_test(None);
     service::USE_RECYCLE_BIN.store(false, std::sync::atomic::Ordering::Relaxed); // keep tests off the real Recycle Bin
     Data { dir, _tmp: tmp, _guard: guard }
 }
@@ -373,13 +372,12 @@ fn gemini_failure_never_blocks_the_resume() {
 }
 
 #[test]
-fn gemini_key_is_tested_before_saving() {
-    let _d = data();
-    reviewer::set_fake_key_test(Some(Box::new(|_| Some("API key not valid".into()))));
-    let err = app::handle("POST", "/api/settings", &json!({"gemini_key": "not-a-real-key"})).unwrap_err();
-    assert!(err.downcast_ref::<app::ApiError>().is_some());
-    assert!(!reviewer::has_gemini_key());
-    reviewer::set_fake_key_test(None);
+fn gemini_cli_reply_is_parsed_even_with_fences() {
+    let text = "Here you go:\n```json\n{\"requirements\": [\"Python\"], \"missed_requirements\": [], \"unshown_strengths\": [], \"issues\": [], \"verdict\": \"Fine.\"}\n```";
+    let r = reviewer::parse_review(text).unwrap();
+    assert_eq!(r.requirements, ["Python"]);
+    assert_eq!(r.verdict, "Fine.");
+    assert!(reviewer::parse_review("no json here").is_err());
 }
 
 #[test]
