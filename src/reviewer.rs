@@ -8,27 +8,30 @@
 //! 4. The usual evidence checks then run on the revision, exactly as on any draft.
 //!
 //! A failed review never blocks a resume: the first draft is used and the report says why.
+//!
+//! Gemini is reached through the Gemini CLI on your Google account, not an API key.
 
 use crate::models::ComposeOutput;
 use crate::store::env;
-use crate::{progress, schema};
+use crate::{proc, progress, schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::sync::RwLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const API: &str = "https://generativelanguage.googleapis.com/v1beta";
-/// One request: a low-thinking review takes seconds, so a minute means Gemini is struggling.
-// Per request. A healthy low-thinking review takes under 15 seconds, so a request that hangs
-// past this is cut off early enough to leave the lighter model time within BUDGET.
-const TIMEOUT: Duration = Duration::from_secs(40);
-/// The whole review, retries included. Past this the first draft is used, so a busy Gemini
-/// can't hold a resume up for minutes.
-const BUDGET: Duration = Duration::from_secs(90);
-const FALLBACK_MODEL: &str = "gemini-flash-lite-latest";
-/// Seconds between tries when Gemini is busy.
-const RETRY_WAITS: [u64; 1] = [3];
-const BUSY: [u16; 3] = [429, 500, 503];
+/// Gemini runs through Google's Gemini CLI, signed in with your Google account (run `gemini`
+/// once in a terminal to sign in). No API key.
+///
+/// Models balance speed and accuracy: Flash for the review (faster than Pro, sharper than
+/// Lite), Flash-Lite as the fallback when Flash fails or is overloaded.
+const PRIMARY_MODEL: &str = "flash";
+const FALLBACK_MODEL: &str = "flash-lite";
+/// One CLI run. The CLI starts Node and signs in before it asks the model, so allow more
+/// than a bare API call would need.
+const TIMEOUT: Duration = Duration::from_secs(90);
+/// The whole review, fallback included. Past this the first draft is used.
+const BUDGET: Duration = Duration::from_secs(150);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewIssue {
@@ -58,33 +61,24 @@ pub struct ReviewError(pub String);
 
 pub type FakeGemini = dyn Fn(&str, &str) -> Result<ReviewOut, ReviewError> + Send + Sync;
 static FAKE: RwLock<Option<Box<FakeGemini>>> = RwLock::new(None);
-pub type FakeKeyTest = dyn Fn(&str) -> Option<String> + Send + Sync;
-static FAKE_KEY_TEST: RwLock<Option<Box<FakeKeyTest>>> = RwLock::new(None);
 
 /// Tests: stand in for Gemini.
 pub fn set_fake(f: Option<Box<FakeGemini>>) {
     *FAKE.write().unwrap() = f;
 }
-pub fn set_fake_key_test(f: Option<Box<FakeKeyTest>>) {
-    *FAKE_KEY_TEST.write().unwrap() = f;
-}
 
-pub fn has_gemini_key() -> bool {
-    !env("GEMINI_API_KEY").is_empty()
+/// The gemini launcher (COPILOT_GEMINI overrides), looked for where npm installs it.
+pub fn find_gemini() -> Option<PathBuf> {
+    crate::writer::find_npm_cli("COPILOT_GEMINI", "gemini")
 }
 
 pub fn reviewer_on() -> bool {
-    env("COPILOT_REVIEWER").to_lowercase() == "gemini" && has_gemini_key()
-}
-
-fn thinking_level() -> String {
-    let t = env("COPILOT_REVIEW_THINKING").to_lowercase();
-    if ["minimal", "low", "medium", "high"].contains(&t.as_str()) { t } else { "low".into() }
+    env("COPILOT_REVIEWER").to_lowercase() == "gemini" && (find_gemini().is_some() || FAKE.read().unwrap().is_some())
 }
 
 pub fn reviewer_model() -> String {
     let m = env("COPILOT_REVIEWER_MODEL");
-    if m.is_empty() { "gemini-flash-latest".into() } else { m }
+    if m.is_empty() { PRIMARY_MODEL.into() } else { m }
 }
 
 pub const REVIEW_SYSTEM: &str = "You review a tailored resume draft before it is sent. You did not write it.
@@ -119,135 +113,107 @@ pub fn revise_prompt(original_user: &str, draft: &ComposeOutput, review: &Review
     )
 }
 
-enum PostError {
-    Status(u16, String),
-    Network(String),
-}
-
-fn post(url: &str, body: &Value, key: &str) -> Result<Value, PostError> {
-    match crate::http::agent().post(url).set("x-goog-api-key", key).timeout(TIMEOUT).send_json(body.clone()) {
-        Ok(r) => r.into_json().map_err(|e| PostError::Network(e.to_string())),
-        Err(ureq::Error::Status(code, r)) => {
-            let text = r.into_string().unwrap_or_default();
-            let msg = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| v["error"]["message"].as_str().map(String::from))
-                .unwrap_or(text);
-            Err(PostError::Status(code, msg))
-        }
-        Err(e) => Err(PostError::Network(e.to_string())),
-    }
-}
-
 pub fn call_gemini(system: &str, user: &str) -> Result<ReviewOut, ReviewError> {
     if let Some(f) = FAKE.read().unwrap().as_ref() {
         return f(system, user);
     }
-    let key = env("GEMINI_API_KEY");
-    if key.is_empty() {
-        return Err(ReviewError("No Gemini API key is set.".into()));
-    }
-    let body = json!({
-        "systemInstruction": {"parts": [{"text": system}]},
-        "contents": [{"role": "user", "parts": [{"text": user}]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseJsonSchema": schema::for_gemini(&schema::review()),
-            // A short critique needs little deliberation: low thinking answers in seconds rather than
-            // minutes. COPILOT_REVIEW_THINKING=high (or medium) trades speed for depth.
-            "thinkingConfig": {"thinkingLevel": thinking_level()},
-        },
-    });
-    let data = post_with_retry(&reviewer_model(), &body, &key)?;
-    let text: String = data["candidates"][0]["content"]["parts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|p| p["text"].as_str())
-        .collect();
-    let parsed = crate::models::json_object(&text)
-        .map_err(|e| e.to_string())
-        .and_then(|t| serde_json::from_str::<ReviewOut>(t).map_err(|e| e.to_string()));
-    parsed.map_err(|e| {
-        let reason = data["promptFeedback"]["blockReason"]
-            .as_str()
-            .or_else(|| data["candidates"][0]["finishReason"].as_str())
-            .unwrap_or("");
-        let reason = if reason.is_empty() { String::new() } else { format!(" ({reason})") };
-        ReviewError(format!("Gemini's reply wasn't usable{reason}: {e}"))
-    })
-}
-
-/// Busy (429/5xx): wait and retry, then try the lighter model once before giving up.
-fn post_with_retry(primary: &str, body: &Value, key: &str) -> Result<Value, ReviewError> {
-    let started = std::time::Instant::now();
-    let mut models = vec![primary.to_string()];
+    let Some(path) = find_gemini() else {
+        return Err(ReviewError("Gemini CLI isn't installed. Run `npm install -g @google/gemini-cli`, then `gemini` once to sign in.".into()));
+    };
+    // The CLI has no strict output schema, so the schema goes in the prompt and the reply is
+    // checked against it here.
+    let input = format!(
+        "{system}\n\n{user}\n\nReply with one JSON object that matches this JSON Schema, and nothing else (no prose, no code fences):\n{}",
+        schema::review()
+    );
+    let started = Instant::now();
+    let primary = reviewer_model();
+    let mut models = vec![primary.clone()];
     if primary != FALLBACK_MODEL {
         models.push(FALLBACK_MODEL.into());
     }
     let mut last = String::new();
-    for m in &models {
-        let tries = if m == primary { RETRY_WAITS.len() + 1 } else { 1 };
-        for attempt in 0..tries {
-            if started.elapsed() > BUDGET {
-                return Err(ReviewError(format!(
-                    "Gemini was too busy (no answer within {} seconds), so the first draft was used {last}",
-                    BUDGET.as_secs()
-                )));
-            }
-            match post(&format!("{API}/models/{m}:generateContent"), body, key) {
-                Ok(v) => return Ok(v),
-                Err(PostError::Network(e)) => {
-                    // A hang or dropped connection: often the model is overloaded, so try the
-                    // lighter model before giving up.
-                    last = format!("(no answer: {e})");
-                    if m == primary && models.len() > 1 {
-                        progress::note("Gemini didn't answer; switching to its lighter model…");
-                        break;
-                    }
-                    return Err(ReviewError(format!("Couldn't reach Gemini: {e}")));
+    for model in &models {
+        let left = BUDGET.saturating_sub(started.elapsed());
+        if left < Duration::from_secs(20) {
+            break;
+        }
+        if !last.is_empty() {
+            progress::note("Gemini Flash didn't answer; trying Flash-Lite…");
+        }
+        match run_cli(&path, model, &input, left.min(TIMEOUT)) {
+            Ok(text) => match parse_review(&text) {
+                Ok(r) => return Ok(r),
+                Err(e) => last = format!("Gemini's reply wasn't usable: {e}."),
+            },
+            Err(e) => {
+                if e.contains("sign in") {
+                    return Err(ReviewError(e));
                 }
-                Err(PostError::Status(400, msg)) if msg.to_lowercase().contains("thinking") && body["generationConfig"].get("thinkingConfig").is_some() => {
-                    // A model that doesn't take a thinking level: ask again without one.
-                    let mut plain = body.clone();
-                    plain["generationConfig"].as_object_mut().unwrap().remove("thinkingConfig");
-                    return post_with_retry(primary, &plain, key);
-                }
-                Err(PostError::Status(code, msg)) => {
-                    last = format!("({code}) {msg}");
-                    if !BUSY.contains(&code) {
-                        return Err(ReviewError(format!("Gemini refused the request {last}")));
-                    }
-                    if m == primary && attempt < RETRY_WAITS.len() {
-                        progress::note(&format!("Gemini is busy; trying again in {} seconds…", RETRY_WAITS[attempt]));
-                        std::thread::sleep(Duration::from_secs(RETRY_WAITS[attempt]));
-                    } else if m == primary {
-                        progress::note("Gemini is still busy; switching to its lighter model…");
-                    }
-                }
+                last = e;
             }
         }
     }
-    Err(ReviewError(format!("Gemini is busy right now, so the first draft was used {last}")))
+    Err(ReviewError(format!("{last} The first draft was used.")))
 }
 
-/// None if the key works, else the reason.
-pub fn test_key(key: &str) -> Option<String> {
-    if let Some(f) = FAKE_KEY_TEST.read().unwrap().as_ref() {
-        return f(key);
+/// Run one headless prompt; returns the model's text. The prompt goes in on stdin and the
+/// argument is the instruction; it runs in an empty folder, so there are no files to touch.
+fn run_cli(path: &std::path::Path, model: &str, input: &str, timeout: Duration) -> Result<String, String> {
+    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut cmd = proc::command(path);
+    cmd.args(["-m", model, "-o", "json", "-p", "Follow the instructions above exactly. Use no tools. Reply with only the JSON object."])
+        .current_dir(work.path());
+    let out = match proc::run(cmd, Some(input), timeout) {
+        Ok(o) => o,
+        Err(proc::RunError::Timeout) => return Err(format!("Gemini ({model}) gave no answer within {} seconds.", timeout.as_secs())),
+        Err(e) => return Err(format!("Couldn't start Gemini CLI: {e}")),
+    };
+    let reply = crate::models::json_object(&out.stdout).ok().and_then(|t| serde_json::from_str::<Value>(t).ok());
+    if let Some(msg) = reply.as_ref().and_then(|v| v["error"]["message"].as_str().or_else(|| v["error"].as_str())) {
+        return Err(cli_error(model, msg));
     }
-    match crate::http::agent().get(&format!("{API}/models?pageSize=1")).set("x-goog-api-key", key).timeout(Duration::from_secs(30)).call() {
-        Ok(_) => None,
-        Err(ureq::Error::Status(_, r)) => {
-            let text = r.into_string().unwrap_or_default();
-            Some(
-                serde_json::from_str::<Value>(&text)
-                    .ok()
-                    .and_then(|v| v["error"]["message"].as_str().map(String::from))
-                    .unwrap_or(text),
-            )
+    match reply.as_ref().and_then(|v| v["response"].as_str()) {
+        Some(text) if out.success() => Ok(text.to_string()),
+        _ => {
+            let text = if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr };
+            let lines: Vec<&str> = text.trim().lines().collect();
+            let detail = lines[lines.len().saturating_sub(4)..].join(" | ");
+            Err(cli_error(model, if detail.is_empty() { "no reply" } else { &detail }))
         }
-        Err(e) => Some(e.to_string()),
+    }
+}
+
+fn cli_error(model: &str, detail: &str) -> String {
+    let low = detail.to_lowercase();
+    if ["auth", "login", "sign in", "credential"].iter().any(|w| low.contains(w)) {
+        format!("Gemini CLI needs you to sign in: open a terminal, run `gemini` and choose Login with Google. ({detail})")
+    } else {
+        format!("Gemini ({model}) failed: {detail}")
+    }
+}
+
+/// The review JSON from the model's text (tolerating code fences or a sentence around it).
+pub fn parse_review(text: &str) -> Result<ReviewOut, String> {
+    let t = crate::models::json_object(text).map_err(|e| e.to_string())?;
+    serde_json::from_str::<ReviewOut>(t).map_err(|e| e.to_string())
+}
+
+/// {installed, path, version, ok, detail} for Settings. `try_it` sends a tiny prompt, which
+/// shows whether you're signed in.
+pub fn gemini_status(try_it: bool) -> Value {
+    let Some(path) = find_gemini() else {
+        return json!({"installed": false, "detail": "Gemini CLI not found. Install it: npm install -g @google/gemini-cli"});
+    };
+    let mut cmd = proc::command(&path);
+    cmd.arg("--version");
+    let version = proc::run(cmd, None, Duration::from_secs(30)).ok().map(|o| o.stdout.trim().to_string()).unwrap_or_default();
+    if !try_it {
+        return json!({"installed": true, "path": path, "version": version});
+    }
+    match run_cli(&path, FALLBACK_MODEL, "Reply with the single word OK.", Duration::from_secs(90)) {
+        Ok(_) => json!({"installed": true, "path": path, "version": version, "ok": true, "detail": "Signed in and answering."}),
+        Err(e) => json!({"installed": true, "path": path, "version": version, "ok": false, "detail": e}),
     }
 }
 
@@ -259,7 +225,7 @@ pub fn review_and_revise(
     rewrite: impl FnOnce(&str, &str) -> anyhow::Result<ComposeOutput>,
     on_review: impl FnOnce(&Value),
 ) -> (ComposeOutput, Value) {
-    let mut record = json!({"reviewer": "gemini", "model": reviewer_model()});
+    let mut record = json!({"reviewer": "gemini", "via": "gemini cli", "model": reviewer_model()});
     let review = match call_gemini(&crate::prompts::get("reviewer"), &review_prompt(user, &draft)) {
         Ok(r) => r,
         Err(e) => {

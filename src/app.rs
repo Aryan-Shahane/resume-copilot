@@ -68,7 +68,7 @@ fn state() -> Value {
         "can_write": writer::can_write(),
         "model": writer::default_model(),
         "pdf_engine": pdf_engine,
-        "has_gemini": reviewer::has_gemini_key(),
+        "has_gemini": reviewer::find_gemini().is_some(),
         "has_apollo": crate::outreach::has_key(),
         "has_python": crate::outreach::find_python().is_some(),
         "outreach_titles": crate::outreach::DEFAULT_TITLES,
@@ -274,6 +274,8 @@ pub fn handle(method: &str, path: &str, body: &Value) -> Result<Value> {
             Ok(json!({"prompts": prompts::listing()}))
         }
         ("GET", "progress") => Ok(progress::snapshot()),
+        // Gemini CLI: installed? signed in? Sends a one-word prompt to find out.
+        ("POST", "gemini_test") => Ok(reviewer::gemini_status(true)),
         // The replay data so far for an application being built: the first draft once it's
         // written, Gemini's review once it's in, the final draft and kept bullets once it's done.
         ("POST", "live") => Ok(replay(&service::app_path(s(body, "app"))?)),
@@ -435,18 +437,6 @@ pub fn handle(method: &str, path: &str, body: &Value) -> Result<Value> {
             }
             if let Some(m) = opt(body, "model") {
                 store::save_env_value("COPILOT_WRITER_MODEL", m.trim())?;
-            }
-            if let Some(key) = body["gemini_key"].as_str() {
-                let key = key.trim();
-                if key.is_empty() {
-                    store::save_env_value("GEMINI_API_KEY", "")?;
-                } else {
-                    if let Some(problem) = reviewer::test_key(key) {
-                        return Err(api_err(format!("Gemini didn't accept that key: {problem}")));
-                    }
-                    store::save_env_value("GEMINI_API_KEY", key)?;
-                    store::save_env_value("COPILOT_REVIEWER", "gemini")?; // a new key turns the review on
-                }
             }
             if let Some(k) = body["apollo_key"].as_str() {
                 store::save_env_value("APOLLO_API_KEY", k.trim())?;

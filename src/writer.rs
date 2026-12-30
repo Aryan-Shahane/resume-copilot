@@ -139,13 +139,18 @@ pub fn call_openai(system: &str, user: &str, model: &str, schema: &Value, effort
 
 // ---------------------------------------------------------------- ChatGPT account (Codex CLI)
 
-/// The codex launcher. The app may not inherit a shell's PATH, so look in the
-/// usual npm global folders too; COPILOT_CODEX overrides.
+/// The codex launcher (COPILOT_CODEX overrides).
 pub fn find_codex() -> Option<PathBuf> {
-    if let Some(p) = proc::env_path("COPILOT_CODEX").filter(|p| p.exists()) {
+    find_npm_cli("COPILOT_CODEX", "codex")
+}
+
+/// A CLI installed with npm. The app may not inherit a shell's PATH, so look in the usual npm
+/// global folders too; `env_var` overrides.
+pub fn find_npm_cli(env_var: &str, name: &str) -> Option<PathBuf> {
+    if let Some(p) = proc::env_path(env_var).filter(|p| p.exists()) {
         return Some(p);
     }
-    if let Some(p) = proc::which("codex") {
+    if let Some(p) = proc::which(name) {
         return Some(p);
     }
     let home = dirs::home_dir().unwrap_or_default();
@@ -160,12 +165,17 @@ pub fn find_codex() -> Option<PathBuf> {
     }
     if let Some(local) = proc::env_path("LOCALAPPDATA") {
         if let Ok(rd) = std::fs::read_dir(&local) {
-            candidates.extend(rd.flatten().map(|e| e.path().join("nvm").join(".nodejs")));
+            for e in rd.flatten() {
+                candidates.push(e.path().join("nvm").join(".nodejs"));
+                if let Ok(sub) = std::fs::read_dir(e.path()) {
+                    candidates.extend(sub.flatten().map(|s| s.path().join("nvm").join(".nodejs")));
+                }
+            }
         }
     }
     for folder in candidates {
-        for name in ["codex.cmd", "codex.exe", "codex"] {
-            let p = folder.join(name);
+        for file in [format!("{name}.cmd"), format!("{name}.exe"), name.to_string()] {
+            let p = folder.join(file);
             if p.is_file() {
                 return Some(p);
             }
@@ -173,6 +183,18 @@ pub fn find_codex() -> Option<PathBuf> {
     }
     None
 }
+
+/// The ChatGPT model Codex uses, pinned here so a change to your global Codex settings can't
+/// slow the app down. gpt-6.2-sol is the plan's fast everyday model: quick, and accurate
+/// enough for writing that is fact-checked afterwards. COPILOT_CODEX_MODEL overrides.
+pub fn codex_model() -> String {
+    let m = crate::store::env("COPILOT_CODEX_MODEL");
+    if m.is_empty() { "gpt-6.2-sol".into() } else { m }
+}
+
+/// Effort when the caller doesn't say: medium, for the first draft, where accuracy matters most.
+/// Follow-ups (revision, chat edits, outreach notes) ask for low.
+pub const DRAFT_EFFORT: &str = "medium";
 
 /// {installed, signed_in, path, detail} for the Settings screen.
 pub fn codex_status() -> Value {
@@ -212,9 +234,8 @@ pub fn call_codex(system: &str, user: &str, schema: &Value, effort: Option<&str>
         .arg(&out_file)
         .args(["--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral"])
         .current_dir(work.path());
-    if let Some(e) = effort {
-        cmd.arg("-c").arg(format!("model_reasoning_effort=\"{e}\""));
-    }
+    let effort = effort.unwrap_or(DRAFT_EFFORT);
+    cmd.arg("-m").arg(codex_model()).arg("-c").arg(format!("model_reasoning_effort=\"{effort}\""));
     let input = format!("{system}\n\n{user}");
     let out = match proc::run(cmd, Some(&input), CODEX_TIMEOUT) {
         Ok(o) => o,
@@ -233,5 +254,5 @@ pub fn call_codex(system: &str, user: &str, schema: &Value, effort: Option<&str>
     let json_text = crate::models::json_object(&reply).map_err(|e| WriterError(format!("ChatGPT's reply didn't match the expected format: {e}")))?;
     let parsed: Value = serde_json::from_str(json_text)
         .map_err(|e| WriterError(format!("ChatGPT's reply didn't match the expected format: {e}")))?;
-    Ok((parsed, json!({"mode": "chatgpt", "via": "codex exec"})))
+    Ok((parsed, json!({"mode": "chatgpt", "via": "codex exec", "model": codex_model(), "effort": effort})))
 }

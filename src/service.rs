@@ -660,7 +660,7 @@ pub fn chat(app_dir: &Path, message: &str, model: Option<&str>) -> Result<Value>
     prompt.push_str(&format!("\n\n{}", prompts::format_message(&prompts::get("chat"), message)?));
 
     progress::stage("write");
-    let (turn, writer_info): (ChatTurn, Value) = writer::call(&draft.system, &prompt, model, &schema::chat_turn())?;
+    let (turn, writer_info): (ChatTurn, Value) = writer::call_with(&draft.system, &prompt, model, &schema::chat_turn(), Some("low"))?;
     let now = now_iso();
     history.push(json!({"role": "user", "text": message, "at": now}));
     let mut result = Value::Null;

@@ -223,7 +223,7 @@ pub fn draft(app_dir: &Path, id: &str, model: Option<&str>) -> Result<Value> {
         person["company"].as_str().filter(|c| !c.is_empty()).or(meta["company"].as_str()).unwrap_or("the company"),
     );
     progress::stage("write");
-    let (out, _): (DraftOut, Value) = writer::call(OUTREACH_SYSTEM, &user, model, &schema::outreach())?;
+    let (out, _): (DraftOut, Value) = writer::call_with(OUTREACH_SYSTEM, &user, model, &schema::outreach(), Some("low"))?;
     // The same rule as resume bullets: a number in the note must come from the resume.
     let unsupported: Vec<String> = numbers(&out.message).into_iter().filter(|n| !bullets.contains(n.as_str())).collect();
     let warning = (!unsupported.is_empty())
